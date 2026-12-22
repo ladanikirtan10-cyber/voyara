@@ -37,16 +37,34 @@ export const wikivoyage = (t: string) => article('en.wikivoyage.org', 'Wikivoyag
 
 const strip = (h = '') => h.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
 
-/** Real, licensed photographs used in the article, with their credits. */
+const plain = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[_-]/g, ' ')
+const COMMON = new Set(['tower', 'temple', 'bridge', 'palace', 'church', 'mount', 'national', 'park', 'great', 'city', 'mosque', 'fort', 'falls', 'beach', 'island', 'lake', 'garden', 'gardens', 'museum', 'house', 'square', 'valley', 'bay', 'the', 'and', 'old', 'saint', 'cathedral', 'basilica', 'castle'])
+const NOT_IT = /\b(maps?|plans?|logo|diagram|replicas?|las vegas|model|stamp|poster|painting|portrait|engraving|drawing|sketch|banknote|coat of arms|flag)\b/
+
+/** An article also pictures other things (replicas, rivals, people). Keep its lead photo and files named after the place. */
+export function pickFiles(files: string[], place: string, lead?: string) {
+  const words = plain(place).replace(/\(.*?\)|,.*/g, ' ').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2)
+  const own = words.filter((w) => !COMMON.has(w))
+  const about = files.filter((f) => {
+    const t = plain(f.replace(/^File:/, ''))
+    return /\.jpe?g$/.test(t) && !NOT_IT.test(t) && (own.length ? own.some((w) => t.includes(w)) : words.length > 0 && words.every((w) => t.includes(w)))
+  })
+  const first = lead && files.find((f) => plain(f) === plain(`File:${lead}`))
+  return [...new Set([...(first ? [first] : []), ...about])]
+}
+
+/** Real, licensed photographs of the place from its article, with their credits. */
 export async function photos(title: string, n = 6): Promise<Photo[]> {
-  const { value } = await cached(`photos:${title}`, 14 * DAY, async () => {
-    const j = await api('en.wikipedia.org', {
-      generator: 'images', titles: title.replaceAll('_', ' '), gimlimit: '40',
-      prop: 'imageinfo', iiprop: 'url|extmetadata|mime|size', iiurlwidth: '1280',
-    })
+  const { value } = await cached(`photos2:${title}`, 14 * DAY, async () => {
+    const list = await api('en.wikipedia.org', { titles: title.replaceAll('_', ' '), prop: 'images|pageimages', imlimit: 'max', piprop: 'name' })
+    const page = list.query?.pages?.[0]
+    const files = pickFiles(((page?.images ?? []) as any[]).map((x) => x.title), title, page?.pageimage).slice(0, 20)
+    if (!files.length) return []
+    const j = await api('en.wikipedia.org', { titles: files.join('|'), prop: 'imageinfo', iiprop: 'url|extmetadata|mime|size', iiurlwidth: '960' })
     return ((j.query?.pages ?? []) as any[])
-      .map((p) => ({ p, i: p.imageinfo?.[0] }))
-      .filter(({ p, i }) => i && i.mime === 'image/jpeg' && i.width >= 1000 && i.width > i.height * 0.7 && !/map|plan|logo|diagram/i.test(p.title))
+      .map((p) => ({ p, i: p.imageinfo?.[0], at: files.indexOf(p.title) }))
+      .filter(({ i, at }) => i && i.mime === 'image/jpeg' && (at === 0 || (i.width >= 1000 && i.width > i.height * 0.7)))
+      .sort((a, b) => a.at - b.at)
       .map(({ p, i }): Photo => ({
         url: i.thumburl ?? i.url, page: i.descriptionurl, title: p.title.replace(/^File:|\.\w+$/g, ''),
         artist: strip(i.extmetadata?.Artist?.value).slice(0, 80) || 'Unknown author', license: strip(i.extmetadata?.LicenseShortName?.value) || 'See file page',

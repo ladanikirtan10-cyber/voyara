@@ -67,6 +67,22 @@ function NearbyList({ at, kind, title, skip, onPick }: { at: LatLng; kind: 'sigh
   )
 }
 
+function Photos({ photos }: { photos: { url: string; page: string; title: string; artist: string; license: string }[] }) {
+  const [failed, setFailed] = useState<string[]>([])
+  const shown = photos.filter((p) => !failed.includes(p.url))
+  if (!shown.length) return <p className="text-sm text-mist">The photos did not load. <a className="link" href={photos[0].page} target="_blank" rel="noreferrer">See them on Wikimedia Commons</a></p>
+  return (
+    <div className="-mx-6 flex snap-x gap-2 overflow-x-auto px-6" tabIndex={0} aria-label="Photographs">
+      {shown.map((p) => (
+        <figure key={p.url} className="w-72 shrink-0 snap-start">
+          <img loading="lazy" src={p.url} alt={p.title} onError={() => setFailed((f) => [...f, p.url])} className="h-48 w-full object-cover" />
+          <figcaption className="mt-1 line-clamp-2 text-xs text-mist"><a href={p.page} target="_blank" rel="noreferrer" className="underline">{p.artist}, {p.license}</a></figcaption>
+        </figure>
+      ))}
+    </div>
+  )
+}
+
 function LandmarkInfo({ l }: { l: Landmark }) {
   const { data, error, loading, reload } = useApi(`/api/landmark/${l.slug}`)
   const osm = useApi<{ places: Place[] }>(`/api/nearby?lat=${l.lat}&lng=${l.lng}&kind=sight&radius=300`)
@@ -79,7 +95,7 @@ function LandmarkInfo({ l }: { l: Landmark }) {
     <div className="space-y-7">
       {loading && <Loading>Opening the article</Loading>}
       {error && <Notice error={error} retry={reload} />}
-      {data?.photos.length > 0 && <div className="-mx-6 flex snap-x gap-2 overflow-x-auto px-6" tabIndex={0} aria-label="Photographs">{data.photos.map((p: any) => <figure key={p.url} className="w-72 shrink-0 snap-start"><img loading="lazy" src={p.url} alt={p.title} className="h-48 w-full object-cover" /><figcaption className="mt-1 line-clamp-2 text-xs text-mist"><a href={p.page} target="_blank" rel="noreferrer" className="underline">{p.artist}, {p.license}</a></figcaption></figure>)}</div>}
+      {data?.photos.length > 0 && <Photos key={l.slug} photos={data.photos} />}
       {a && <div><p className="prose-text">{a.intro.split('\n').slice(0, 2).join('\n\n')}</p>{history && <details className="mt-4"><summary className="link">Read its history</summary><p className="prose-text mt-3">{history[1].slice(0, 2400)}</p></details>}<p className="mt-3 text-sm text-mist">From <a className="link" href={a.url} target="_blank" rel="noreferrer">{a.source}</a></p></div>}
       <dl className="grid grid-cols-[8rem_1fr] gap-y-3 border-t border-line pt-5">
         <dt className="text-mist">Location</dt><dd className="num"><a className="link" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lng}#map=16/${l.lat}/${l.lng}`}>{l.lat.toFixed(4)}, {l.lng.toFixed(4)}</a></dd>
