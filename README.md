@@ -26,7 +26,7 @@ On Vercel, add a Postgres database to the project (Storage tab, for example Neon
 
 Amadeus closed its self-service APIs in July 2026, so it is not used. The Google tiles key reaches the browser by design: restrict it by referrer and to the Map Tiles API.
 
-Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Overpass, OSRM driving and walking, OpenFreeMap), Open-Meteo, Frankfurter, EOX Sentinel-2, AWS Terrain Tiles.
+Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Postpass, Overpass, OSRM driving and walking, OpenFreeMap), Open-Meteo, Frankfurter, EOX Sentinel-2, AWS Terrain Tiles.
 
 ## Rules the code enforces
 
@@ -38,7 +38,7 @@ Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Overpass, OSRM driving
 
 ## Before launch
 
-- The public OSRM, Overpass and Open-Meteo endpoints are not meant for commercial traffic. Host them or buy a plan, then set `OSRM_URL`, `OSRM_FOOT_URL` and `OVERPASS_URL`.
+- The public OSRM, Postpass, Overpass and Open-Meteo endpoints are not meant for commercial traffic. Host them or buy a plan, then set `OSRM_URL`, `OSRM_FOOT_URL` and `OVERPASS_URL`.
 - Set `CONTACT_URL`, or Wikimedia will rate-limit the server.
 - Add rate limiting at the edge for `/api/hotels`, `/api/flights` and `/api/assistant`, which spend money per call.
 - Password reset and email verification need an email provider and are not built.
