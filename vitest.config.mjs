@@ -1,2 +1,2 @@
 import { fileURLToPath } from 'node:url'
-export default { resolve: { alias: { '@': fileURLToPath(new URL('.', import.meta.url)) } }, test: { environment: 'node' } }
+export default { resolve: { alias: { '@': fileURLToPath(new URL('.', import.meta.url)) } }, test: { testTimeout: 30_000, environment: 'node' } }

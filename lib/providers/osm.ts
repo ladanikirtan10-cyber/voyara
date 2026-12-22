@@ -23,7 +23,7 @@ async function overpass(q: string) {
 
 const CATEGORY: [RegExp, string, number][] = [
   [/museum|gallery/, 'museum', 120], [/zoo|theme_park|aquarium/, 'family', 210], [/viewpoint/, 'scenic', 45],
-  [/castle|ruins|archaeological_site|monument|memorial|fort/, 'history', 75], [/attraction/, 'sightseeing', 75],
+  [/castle|ruins|archaeological_site|fort/, 'history', 75], [/monument|memorial/, 'history', 30], [/attraction/, 'sightseeing', 75],
   [/place_of_worship/, 'religious', 45], [/national_park|nature_reserve/, 'scenic', 180], [/beach|waterfall|hot_spring|geyser|cave_entrance|arch|garden|park|lighthouse/, 'scenic', 75],
 ]
 const STAY: [RegExp, Stays][] = [[/resort/, 'resort'], [/hostel/, 'hostel'], [/guest_house|bed_and_breakfast/, 'guesthouse'], [/apartment/, 'apartment'], [/chalet|villa/, 'villa'], [/camp|hut/, 'camp'], [/hotel|motel/, 'hotel']]
@@ -33,6 +33,10 @@ export const amenitiesOf = (t: Record<string, string>) => ([
   ['Wi-Fi', yes(t.internet_access)], ['Pool', yes(t.swimming_pool) || t.leisure === 'swimming_pool'], ['Restaurant', yes(t.restaurant) || t.amenity === 'restaurant'], ['Breakfast', yes(t.breakfast)],
   ['Air conditioning', yes(t.air_conditioning)], ['Parking', yes(t.parking)], ['Step-free', t.wheelchair === 'yes'], ['Pets welcome', yes(t.pets) || yes(t.dog)],
 ] as [string, boolean][]).filter((x) => x[1]).map((x) => x[0])
+
+const fameOf = (t: Record<string, string>) => Object.keys(t).filter((k) => /^name:[a-z]{2,3}(-|$)/.test(k)).length
+/** Somewhere a visitor cannot walk into: private ground, ministries and courts. */
+const closed = (t: Record<string, string>) => /^(private|no|permit|military)$/.test(t.access ?? '') || t.office === 'government' || t.amenity === 'courthouse' || !!t.military
 
 export function toPlace(e: any, kind: Place['kind']): Place | null {
   const t = e.tags ?? {}
@@ -45,6 +49,7 @@ export function toPlace(e: any, kind: Place['kind']): Place | null {
     id: `osm:${e.type}/${e.id}`, name, kind, lat, lng, source: 'OpenStreetMap (ODbL)',
     category: kind === 'sight' ? category : undefined, visitMinutes: kind === 'sight' ? visit : undefined,
     openingHours: t.opening_hours, fee: t.charge || (t.fee === 'no' ? 'Free' : t.fee === 'yes' ? 'Paid (amount not published)' : undefined),
+    item: /^Q\d{1,12}$/.test(t.wikidata ?? '') ? t.wikidata : undefined, wiki: t['wikipedia:en'] || (/^en:/.test(t.wikipedia ?? '') ? t.wikipedia.slice(3) : undefined), fame: kind === 'sight' ? fameOf(t) || undefined : undefined,
     website: t.website || t['contact:website'], cuisine: t.cuisine?.replaceAll(';', ', ').replaceAll('_', ' '),
     diet: Object.keys(t).filter((k) => k.startsWith('diet:') && /yes|only/.test(t[k])).map((k) => k.slice(5)).join(',') || undefined,
     stars: Number.parseInt(t.stars) || undefined,
@@ -83,7 +88,7 @@ async function sql(text: string, ms = 15_000) {
 /** The same OpenStreetMap data from Geofabrik's Postpass service, in Overpass's element shape. */
 async function postpass(at: LatLng, kind: Place['kind'] | ThemeId, radius: number) {
   const theme = THEMES[kind as ThemeId]
-  const order = theme?.order === 'ele' ? `CASE WHEN tags->>'ele' ~ '^[0-9]{1,4}([.][0-9]+)?$' THEN (tags->>'ele')::numeric ELSE 0 END DESC` : kind === 'sight' || theme?.wikidata || theme?.rich ? '(SELECT count(*) FROM jsonb_object_keys(tags)) DESC' : `geom <-> ST_SetSRID(ST_MakePoint(${at.lng.toFixed(5)},${at.lat.toFixed(5)}),4326)`
+  const order = theme?.order === 'ele' ? `CASE WHEN tags->>'ele' ~ '^[0-9]{1,4}([.][0-9]+)?$' THEN (tags->>'ele')::numeric ELSE 0 END DESC` : kind === 'sight' || theme?.wikidata || theme?.rich ? "(SELECT count(*) + 3 * count(*) FILTER (WHERE k LIKE 'name:%') FROM jsonb_object_keys(tags) k) DESC" : `geom <-> ST_SetSRID(ST_MakePoint(${at.lng.toFixed(5)},${at.lat.toFixed(5)}),4326)`
   const rows = await sql(`SELECT osm_type, osm_id, tags, ST_X(ST_Centroid(geom)) AS lon, ST_Y(ST_Centroid(geom)) AS lat FROM postpass_pointpolygon WHERE ${theme ? themeSql(kind as ThemeId) : SQL[kind as Place['kind']]} AND tags ? 'name' AND geom && ST_MakeEnvelope(${boxAround(at, radius)},4326) ORDER BY ${order} LIMIT 250`)
   const elements = rows.map((r) => ({ type: OSM_TYPE[r.osm_type], id: Math.abs(r.osm_id), tags: r.tags, lat: r.lat, lon: r.lon }))
   return { elements: elements.filter((e) => haversineKm(at, { lat: e.lat, lng: e.lon }) * 1000 <= radius) }
@@ -97,9 +102,10 @@ export function themed(p: Place, tags: Record<string, string>, id: ThemeId): Pla
   return { ...p, minor, category: t.kind ? undefined : t.category ?? p.category, visitMinutes: t.viewOnly || t.kind ? undefined : t.visit ?? p.visitMinutes, elevation, viewOnly: t.viewOnly, what: tags.natural === 'volcano' ? 'Volcano' : t.one }
 }
 
+const weight = (t: Record<string, string>) => Object.keys(t).length + 3 * fameOf(t)
 export async function nearby(at: LatLng, kind: Place['kind'] | ThemeId, radius: number, limit = 40): Promise<Place[]> {
   const theme = THEMES[kind as ThemeId]
-  const key = `osm${kind === 'hotel' || kind === 'more' ? '3' : ''}:${kind}:${at.lat.toFixed(3)},${at.lng.toFixed(3)}:${radius}`
+  const key = `osm4:${kind}:${at.lat.toFixed(3)},${at.lng.toFixed(3)}:${radius}`
   const { value } = await cached(key, 7 * 86400, async () => {
     const around = `(around:${radius},${at.lat},${at.lng})`
     const q = `[out:json][timeout:20];(${theme ? themeFilter(kind as ThemeId, around) : FILTERS[kind as Place['kind']](around)});out center tags 250;`
@@ -108,11 +114,11 @@ export async function nearby(at: LatLng, kind: Place['kind'] | ThemeId, radius: 
     const seen = new Set<string>()
     return (j.elements as any[])
       .map((e) => { const p = toPlace(e, theme ? theme.kind ?? 'sight' : (kind as Place['kind'])); return { e, p: p && theme ? themed(p, e.tags, kind as ThemeId) : p } })
-      .filter((x): x is { e: any; p: Place } => !!x.p && !seen.has(x.p.name) && !!seen.add(x.p.name))
-      // Richer tagging is the only notability signal OSM offers.
-      .sort((a, b) => Object.keys(b.e.tags).length - Object.keys(a.e.tags).length)
+      .filter((x): x is { e: any; p: Place } => !!x.p && !(x.p.kind === 'sight' && closed(x.e.tags)) && !seen.has(x.p.name) && !!seen.add(x.p.name))
+      // Known in more languages first, then the more fully described.
+      .sort((a, b) => weight(b.e.tags) - weight(a.e.tags))
       .map((x) => x.p)
-  })
+  }, { stale: 90 * 86400 })
   if (theme?.order === 'ele') return [...value].sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0)).slice(0, limit)
   return kind === 'sight' || theme?.wikidata || theme?.rich ? value.slice(0, limit) : [...value].sort((a, b) => haversineKm(at, a) - haversineKm(at, b)).slice(0, limit)
 }

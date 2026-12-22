@@ -12,7 +12,9 @@ export const GET = route(async (req) => {
   const c = type === 'city' ? await place(+id) : undefined
   const name = d ? d.name : type === 'country' ? country(id)?.name : c?.name
   if (!name) throw new AppError('not_found', 'Unknown destination.', 404)
-  const [w, v] = await Promise.allSettled(c ? [articleFor('wikipedia', c), articleFor('wikivoyage', c)] : [wikipedia(d?.wiki ?? name), wikivoyage(name)])
-  if (w.status === 'rejected' && v.status === 'rejected') throw w.reason
-  return { wikipedia: w.status === 'fulfilled' ? w.value : null, guide: v.status === 'fulfilled' ? v.value : null }
+  const title = d?.wiki ?? name
+  const [w, v] = await Promise.allSettled(c ? [articleFor('wikipedia', c), articleFor('wikivoyage', c)] : [wikipedia(title), wikivoyage(name)])
+  // The browser asks for these itself (lib/about.ts) instead of the page going without.
+  const failed = [...(w.status === 'rejected' ? [{ site: 'en.wikipedia.org', title, city: c }] : []), ...(v.status === 'rejected' ? [{ site: 'en.wikivoyage.org', title: name, city: c }] : [])]
+  return { wikipedia: w.status === 'fulfilled' ? w.value : null, guide: v.status === 'fulfilled' ? v.value : null, failed }
 })

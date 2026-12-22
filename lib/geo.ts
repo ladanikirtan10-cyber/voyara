@@ -3,7 +3,9 @@ import countriesRaw from 'world-countries'
 import { airports as airportsRaw } from '@nwpr/airport-codes'
 import { DESTINATIONS, isCity } from './environments'
 import { LANDMARKS } from './landmarks'
+import { haversineKm, norm } from './pure'
 import type { City, LatLng } from './types'
+export { haversineKm, norm }
 
 const require = createRequire(import.meta.url)
 
@@ -59,19 +61,31 @@ export const exactCity = (name: string, code?: string) => citiesNamed(name).find
 export const citiesWithin = (at: LatLng, km: number, n = 12) => allCities().filter((c) => Math.abs(c.lat - at.lat) * 111 <= km && haversineKm(c, at) <= km).slice(0, n)
 export const nearestCity = (at: LatLng) => { let best: City | undefined, d = Infinity; for (const c of allCities()) { const k = haversineKm(c, at); if (k < d) { d = k; best = c } } return best && { city: best, km: d } }
 
-export type Airport = LatLng & { iata: string; name: string; city: string; country: string }
+export type Airport = LatLng & { iata: string; name: string; city: string; country: string; tz?: string }
 const AIRPORTS: Airport[] = (airportsRaw as any[])
   .filter((a) => /^[A-Z]{3}$/.test(a.iata ?? ''))
-  .map((a) => ({ iata: a.iata, name: a.name, city: a.city, country: a.country, lat: a.latitude, lng: a.longitude }))
+  .map((a) => ({ iata: a.iata, name: a.name, city: a.city, country: a.country, lat: a.latitude, lng: a.longitude, tz: a.tz && a.tz !== '\\N' ? a.tz : undefined }))
 
-const LETTER: Record<string, string> = { đ: 'd', ð: 'd', ø: 'o', æ: 'ae', œ: 'oe', ß: 'ss', ł: 'l', ı: 'i', þ: 'th' }
-export const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[đðøæœßłıþ]/g, (c) => LETTER[c]).trim()
-
-export function haversineKm(a: LatLng, b: LatLng) {
-  const r = Math.PI / 180
-  const h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 +
-    Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lng - a.lng) * r) / 2) ** 2
-  return 12742 * Math.asin(Math.sqrt(h))
+// Named "International" for history rather than for flights abroad; and hubs whose names leave the word out.
+const LOCAL = new Set(['ITM', 'LGA', 'DCA', 'MDW', 'DAL', 'GMP', 'CGH', 'LBG', 'BMA'])
+const HUBS = new Set(['LHR', 'LGW', 'STN', 'MAN', 'EDI', 'DUB', 'CDG', 'ORY', 'NCE', 'LYS', 'MRS', 'TLS', 'AMS', 'BRU', 'FRA', 'MUC', 'BER', 'DUS', 'HAM', 'STR', 'CGN', 'ZRH', 'GVA', 'VIE', 'SZG', 'MAD', 'BCN', 'PMI', 'AGP', 'LIS', 'OPO', 'FCO', 'MXP', 'VCE', 'NAP', 'CPH', 'ARN', 'OSL', 'BGO', 'HEL', 'KEF', 'PRG', 'WAW', 'KRK', 'BUD', 'ATH', 'IST', 'HND', 'NRT', 'SIN', 'SYD', 'MEL', 'BNE', 'PER', 'AKL', 'GOI', 'FAE', 'VCE'])
+const FIELD = /air base|air force|naval|military|army|heliport|seaplane|aerodrome|air station|\(BA \d/i
+export type NearAirport = Airport & { away: number }
+/** Airports a traveller would use for a place, best first: near ones, with a preference for those with flights from abroad. */
+export function nearestAirports(at: LatLng, n = 3, within = 300): NearAirport[] {
+  const worth = (a: NearAirport) => a.away + (LOCAL.has(a.iata) ? 90 : HUBS.has(a.iata) || /international/i.test(a.name) ? 0 : 60)
+  return AIRPORTS.filter((a) => !FIELD.test(a.name)).map((a) => ({ ...a, away: Math.round(haversineKm(at, a)) })).filter((a) => a.away <= within).sort((a, b) => worth(a) - worth(b)).slice(0, n)
+}
+/** Minutes ahead of UTC on a date, from the nearest airport's time zone; read off the longitude where there is none. */
+export function utcOffset(at: LatLng, date: string): number {
+  const near = AIRPORTS.filter((a) => a.tz).map((a) => ({ a, d: haversineKm(at, a) })).sort((x, y) => x.d - y.d)[0]
+  try {
+    if (near.d < 800) {
+      const m = new Intl.DateTimeFormat('en', { timeZone: near.a.tz, timeZoneName: 'longOffset' }).format(new Date(date + 'T12:00:00Z')).match(/GMT(?:([+-])(\d\d):(\d\d))?/)!
+      return m[1] ? (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +m[3]) : 0
+    }
+  } catch { /* an unknown zone name falls through */ }
+  return Math.round(at.lng / 15) * 60
 }
 
 export const airport = (iata: string) => AIRPORTS.find((a) => a.iata === iata)

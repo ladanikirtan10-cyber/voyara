@@ -9,6 +9,9 @@ const DATA: [string, string, string][] = [
   ['Cities', 'GeoNames, CC BY 4.0', 'https://www.geonames.org/'],
   ['Articles and landmark photographs', 'Wikipedia, Wikivoyage and Wikimedia Commons, credited where they appear', 'https://commons.wikimedia.org/'],
   ['Weather', 'Open-Meteo, CC BY 4.0', 'https://open-meteo.com/'],
+  ['Price levels', 'World Bank purchasing power parities, CC BY 4.0', 'https://data.worldbank.org/indicator/PA.NUS.PPP'],
+  ['Exchange rates', 'Frankfurter, from central bank reference rates', 'https://frankfurter.dev/'],
+  ['Routes', 'OSRM, on OpenStreetMap roads', 'https://project-osrm.org/'],
 ]
 export default function Page() {
   return (

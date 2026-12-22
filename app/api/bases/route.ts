@@ -15,4 +15,4 @@ export const GET = route(async (req) => {
   else if (type !== 'country') { const c = type === 'destination' ? await destinationPlace(id) : await place(+id); if (c) stops = (await bases(c, nights)).stops }
   if (!stops.length) throw new AppError('not_found', 'No town to stay in was found there. Search for a town by name instead.', 404)
   return { stops: stops.map((s) => ({ cityId: s.city.id, name: s.city.name, nights: s.nights, lat: s.city.lat, lng: s.city.lng })) }
-})
+}, ['bases', 100, 600])

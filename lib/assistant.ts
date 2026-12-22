@@ -3,7 +3,7 @@ import { CATEGORIES } from './budget'
 import { query } from './db'
 import { friendly, respond, type Turn } from './companion'
 import { AppError } from './errors'
-import { country, searchAirports } from './geo'
+import { country } from './geo'
 import { find, place } from './places'
 import { onePlace } from './reader'
 import { getJson } from './http'
@@ -24,6 +24,7 @@ export const digest = (t: Trip) => ({
   stops: t.stops.map((s, i) => ({ stop: i, cityId: s.cityId, city: s.name, checkin: s.checkin, checkout: s.checkout, hotel: t.selections.hotels?.[i]?.name ?? null })),
   days: t.days.map((d) => ({ day: d.index, date: d.date, city: d.cityName, items: d.activities.map((a) => `${a.start} ${a.title}${a.place ? ` [${a.place.id}]` : ''}`) })),
   budget: { currency: t.budget.currency, total: t.budget.total, cap: t.budget.cap, remaining: t.budget.remaining, notIncluded: t.budget.missing, lines: t.budget.lines.map((l) => `${l.label}: ${l.amount ?? 'unknown'} (${l.status})`) },
+  journeys: t.journeys.map(({ id, title, from, to, depart, return: back, km, note }) => ({ id, title, from: from?.iata, to: to?.iata, depart, return: back, km, note })),
   savings: t.savings.slice(0, 5),
 })
 const trip = async (c: Ctx, a: z.infer<typeof actionSchema>) => { const t = await act(c.userId, need(c), a); c.changed = true; return digest(t) }
@@ -41,8 +42,7 @@ export const TOOLS: Record<string, Tool> = {
     run: async (a, c) => {
       const stops: { cityId: number; nights: number }[] = []
       for (const s of a.stops) { const x = await onePlace(`${s.city}, ${country(s.countryCode)?.name ?? s.countryCode}`); if (!x?.id) throw new AppError('invalid', `Place not found: ${s.city}`); stops.push({ cityId: x.id, nights: s.nights }) }
-      const originAirport = a.originCity ? searchAirports(a.originCity, 1)[0]?.iata : undefined
-      const r = await createTrip(c.userId, { ...a, stops, budget: a.budget ?? undefined, originCity: a.originCity ?? undefined, originAirport }, a.title)
+      const r = await createTrip(c.userId, { ...a, stops, budget: a.budget ?? undefined, originCity: a.originCity ?? undefined }, a.title)
       c.tripId = r.id; c.changed = true
       return { warnings: r.warnings, trip: digest(await getTrip(c.userId, r.id)) }
     },
@@ -60,8 +60,10 @@ export const TOOLS: Record<string, Tool> = {
     run: async (a, c) => { const place = c.found.get(a.placeId); if (!place) throw new AppError('invalid', 'Search for the place first.'); return trip(c, { type: 'addPlace', place: place as any }) },
   },
   update_trip: {
-    description: 'Change budget cap, currency, style, overall pace, or start date. Use null to leave a field alone.',
-    schema: z.object({ budget: z.number().nullable(), currency: z.string().nullable(), style: z.enum(['budget', 'premium', 'luxury']).nullable(), pace: z.enum(['relaxed', 'balanced', 'packed']).nullable(), startDate: z.string().nullable() }),
+    description: 'Change trip details: money, dates, party, rooms, preferences, home city, or the whole ordered list of stops. Use null to leave a field alone.',
+    schema: z.object({ budget: z.number().nullable(), currency: z.string().nullable(), style: z.enum(['budget', 'premium', 'luxury']).nullable(), pace: z.enum(['relaxed', 'balanced', 'packed']).nullable(), startDate: z.string().nullable(),
+      adults: z.number().int().nullable(), childrenAges: z.array(z.number().int()).nullable(), rooms: z.number().int().nullable(), interests: z.array(z.string()).nullable(), food: z.enum(['any', 'vegetarian', 'vegan', 'halal']).nullable(), transport: z.enum(['public', 'taxi', 'car']).nullable(), originCity: z.string().nullable(),
+      stops: z.array(z.object({ cityId: z.number().int(), nights: z.number().int() })).nullable().describe('every stop in order, with ids from find_destination') }),
     run: (a, c) => trip(c, { type: 'update', patch: Object.fromEntries(Object.entries(a).filter(([, v]) => v != null)) } as any),
   },
   set_allowance: { description: 'Set the whole-party allowance for a budget category in trip currency; null clears it.', schema: z.object({ category: z.enum(Object.keys(CATEGORIES) as [string, ...string[]]), amount: z.number().nullable() }), run: (a, c) => trip(c, { type: 'setAllowance', ...a }) },
@@ -78,15 +80,15 @@ export const TOOLS: Record<string, Tool> = {
   },
   select_hotel: { description: 'Choose an offer from search_hotels for a stop (replaces the current hotel).', schema: z.object({ stop: z.number().int(), offerId: z.string() }), run: (a, c) => trip(c, { type: 'selectHotel', ...a }) },
   search_flights: {
-    description: 'Provider-quoted flights. key says whether the result fills the international or domestic flight slot.',
-    schema: z.object({ from: z.string(), to: z.string(), depart: z.string(), return: z.string().nullable(), key: z.enum(['international', 'domestic']) }),
+    description: 'Provider-quoted flights for one journey of the trip. key is the id of a journey from get_trip.',
+    schema: z.object({ from: z.string(), to: z.string(), depart: z.string(), return: z.string().nullable(), key: z.string() }),
     run: async (a, c) => {
       const t = await getTrip(c.userId, need(c))
       const r = await flightSearch(c.userId, flightSearchSchema.parse({ ...a, return: a.return ?? undefined, adults: t.config.adults, childrenAges: t.config.childrenAges, tripId: t.id }))
       return r.priced ? r.offers.slice(0, 10) : { note: 'No fare provider is connected. Give the traveller these links for live fares.', km: r.km, links: r.links }
     },
   },
-  select_flight: { description: 'Choose an offer from search_flights.', schema: z.object({ key: z.enum(['international', 'domestic']), offerId: z.string() }), run: (a, c) => trip(c, { type: 'selectFlight', ...a }) },
+  select_flight: { description: 'Choose an offer from search_flights.', schema: z.object({ key: z.string(), offerId: z.string() }), run: (a, c) => trip(c, { type: 'selectFlight', ...a }) },
   get_route: {
     description: 'Real distance and time between two coordinates.', schema: z.object({ fromLat: z.number(), fromLng: z.number(), toLat: z.number(), toLng: z.number(), mode: z.enum(['drive', 'walk', 'transit']) }),
     run: async (a) => { const { line: _, ...r } = await route([{ lat: a.fromLat, lng: a.fromLng }, { lat: a.toLat, lng: a.toLng }], a.mode); return r },

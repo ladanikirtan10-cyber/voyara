@@ -1,5 +1,5 @@
 import OpeningHours from 'opening_hours'
-import { haversineKm } from './geo'
+import { haversineKm, utcOffset } from './geo'
 import type { Activity, Basis, City, Day, LatLng, Pace, Place, TripConfig } from './types'
 
 // Deterministic scheduler. It only arranges places it is given; it never invents one.
@@ -29,6 +29,11 @@ export function awayBlock(a: LatLng, b: LatLng): { minutes: number; by: 'flight'
   return km > 250 ? { minutes: Math.min(840, Math.round((km / 830) * 60 + 220)), by: 'flight' } : { minutes: Math.min(540, Math.max(150, Math.round((km / 35) * 60 + 120))), by: 'boat or flight' }
 }
 
+/** Local clock on arrival, in minutes after midnight of the departure day. */
+export const arrivalClock = (a: LatLng, b: LatLng, date: string, leave: number, minutes: number) => leave + minutes + utcOffset(b, date) - utcOffset(a, date)
+/** Buses and trains need waiting for and rarely go door to door, so the plan leaves more room than the drive. */
+const allow = (c: TripConfig, leg: { km: number; minutes: number }) => (!leg.minutes ? 0 : c.transport === 'public' && leg.km > 1.5 ? MARGIN + Math.round(leg.minutes * 0.6) : MARGIN)
+
 export const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`
 export const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10)
 
@@ -44,8 +49,10 @@ export function isOpen(p: Place, date: string, from: number, minutes: number, cc
 }
 
 function score(p: Place, c: TripConfig) {
-  let s = p.id.startsWith('lm:') ? 5 : 0
-  if (p.category && c.interests.includes(p.category)) s += 4
+  // How widely a place is known counts for most, then the traveller's interests.
+  let s = p.id.startsWith('lm:') ? 6 : Math.min(6, (p.fame ?? 0) / 3)
+  if (p.category && c.interests.includes(p.category)) s += 3
+  if ((p.visitMinutes ?? 60) <= 30) s -= 1
   if (p.minor) s -= 3
   if (p.website) s += 0.5
   if (p.openingHours) s += 0.5
@@ -56,6 +63,7 @@ export function plan(c: TripConfig, cities: City[], pool: Record<number, Place[]
   const days: Day[] = []
   const used = new Set<string>()
   let date = c.startDate, index = 0
+  let lands = 0 // minutes into today at which an overnight journey arrives
 
   c.stops.forEach((stop, si) => {
     const city = cities[si], prev = cities[si - 1]
@@ -83,22 +91,30 @@ export function plan(c: TripConfig, cities: City[], pool: Record<number, Place[]
         push({ type: 'transfer', title: `Arrive in ${city.name} and check in`, minutes: 90, note: 'Kept light: adjust once your flight times are confirmed.' }, 13 * 60 + 30)
       } else if (kind === 'transfer') {
         const leg = travel(prev, city)
-        const start = 9 * 60, far = leg.km > 700 || leg.basis === 'no road', away = awayBlock(prev, city)
+        const start = Math.max(9 * 60, lands ? lands + 150 : 0), far = leg.km > 700 || leg.basis === 'no road', away = awayBlock(prev, city)
         // Beyond road-trip range the traveller flies; the schedule only reserves time for it.
-        const minutes = far ? away.minutes : Math.min(Math.round(leg.minutes * 1.2), 540)
+        const minutes = far ? away.minutes : Math.min(Math.round(leg.minutes * 1.2), 540), clock = far ? arrivalClock(prev, city, date, start, minutes) : start + minutes
+        const overnight = clock >= 23 * 60 + 30
         push({ type: 'transfer', title: `Travel from ${prev.name} to ${city.name}`, minutes, travel: far ? { km: haversineKm(prev, city), minutes: 0, basis: leg.basis === 'routed' ? 'straight-line estimate' : leg.basis } : { km: leg.km, minutes: leg.minutes, basis: leg.basis },
-          note: far ? `Time reserved for a ${away.by}, including the airport or harbour. Check real timetables.${away.minutes > 600 ? ' A journey this long can cross time zones and arrive the next day.' : ''}` : leg.basis === 'routed' ? 'By road. Trains may be faster where available.' : 'Road times were unavailable, so this is an estimate from the distance.' }, start)
-        t = Math.ceil((start + minutes + 45) / 5) * 5; max = Math.max(0, Math.min(max, Math.floor((end - t) / 150)))
-      } else if (kind === 'departure') {
-        end = 12 * 60; max = 1
+          note: far ? `Time reserved for a ${away.by}, including the airport or harbour. Check real timetables.${overnight ? ` It crosses time zones, so expect to land the next day at about ${hhmm(Math.round(Math.max(0, clock - 1440) / 30) * 30)} local time.` : ''}` : leg.basis === 'routed' ? (c.transport === 'car' ? 'By rental car, with time for breaks.' : c.transport === 'taxi' ? 'By private car, with time for breaks.' : 'Time by road. A train may be faster where there is one.') : 'Road times were unavailable, so this is an estimate from the distance.' }, start)
+        lands = overnight ? Math.max(0, clock - 1440) || 1 : 0
+        // Flying west gives hours back, but nobody sightsees after ten hours in the air.
+        t = Math.ceil((overnight ? 24 * 60 : minutes > 600 ? Math.max(clock, 18 * 60) : clock) / 5) * 5 + (overnight ? 0 : 45); max = Math.max(0, Math.min(max, Math.floor((end - t) / 150)))
+      } else {
+        if (lands) {
+          const at = Math.ceil(Math.max(lands, 6 * 60) / 30) * 30
+          push({ type: 'transfer', title: `Arrive in ${city.name} and check in`, minutes: 90, note: 'After an overnight journey. Adjust once your real arrival time is known.' }, at)
+          t = Math.max(t, at + 120); max = Math.min(max, 2); lands = 0
+        }
+        if (kind === 'departure') { end = 12 * 60; max = Math.min(max, 1) }
       }
 
       let lunched = t > 14 * 60
       let dinnerNote: string | undefined
       const eat = (title: string, start: number) => {
-        const ok = food.filter((f) => !used.has(f.id) && (!c.food || c.food === 'any' || f.diet?.includes(c.food) || f.cuisine?.includes(c.food)))
-          .filter((f) => haversineKm(at, f) < 3 && isOpen(f, date, start, 60, city.country) !== false)
-          .sort((a, b) => haversineKm(at, a) - haversineKm(at, b))[0]
+        const fits = food.filter((f) => !used.has(f.id) && (!c.food || c.food === 'any' || f.diet?.includes(c.food) || f.cuisine?.includes(c.food)) && isOpen(f, date, start, 60, city.country) !== false)
+        const by = (from: LatLng) => fits.filter((f) => haversineKm(from, f) < 3).sort((a, b) => haversineKm(from, a) - haversineKm(from, b))[0]
+        const ok = by(at) ?? (title === 'Dinner' ? by(city) : undefined) // back at base when nothing is mapped by the last stop
         if (ok) used.add(ok.id)
         push({ type: 'meal', title: ok ? `${title} at ${ok.name}` : `${title}, your choice nearby`, minutes: title === 'Lunch' ? 60 : 90, place: ok,
           travel: ok && travel(at, ok), note: ok ? undefined : c.food && c.food !== 'any' ? `No ${c.food} restaurant is tagged nearby in OpenStreetMap.` : undefined }, start)
@@ -108,12 +124,12 @@ export function plan(c: TripConfig, cities: City[], pool: Record<number, Place[]
       for (let n = 0; n < max; ) {
         if (!lunched && t >= LUNCH - 30) { eat('Lunch', Math.max(t, LUNCH)); t = Math.max(t, LUNCH) + 60; lunched = true }
         const options = sights.filter((p) => !used.has(p.id)).map((p) => {
-          const leg = travel(at, p), start = Math.ceil((t + leg.minutes + (leg.minutes ? MARGIN : 0)) / 5) * 5, minutes = p.visitMinutes ?? 60
+          const leg = travel(at, p), start = Math.ceil((t + leg.minutes + allow(c, leg)) / 5) * 5, minutes = p.visitMinutes ?? 60
           return { p, leg, start, minutes, far: haversineKm(city, p) > DAY_TRIP_KM }
         }).filter((o) => {
           if (o.leg.basis === 'no road' && !wanted(o.p)) return false // across water, or beyond any road
           if (o.far && !(n === 0 && kind === 'full')) return false // day trips get their own day
-          const back = o.far ? o.leg.minutes : 0
+          const back = o.far ? o.leg.minutes + allow(c, o.leg) : 0
           return o.start + o.minutes + back <= (o.far ? 20 * 60 + 30 : end) && isOpen(o.p, date, o.start, o.minutes, city.country) !== false
         }).sort((a, b) => +wanted(b.p) - +wanted(a.p) || score(b.p, c) - b.leg.minutes / 8 - (score(a.p, c) - a.leg.minutes / 8))
         const o = options[0]

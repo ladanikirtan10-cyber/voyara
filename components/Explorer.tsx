@@ -2,6 +2,7 @@
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useAbout } from '@/lib/about'
 import { AERIAL } from '@/lib/aerial'
 import { api, ApiError, day, duration, money, useApi } from '@/lib/client'
 import { envsOf, type Tag } from '@/lib/environments'
@@ -16,7 +17,7 @@ import { Guide, Weather, wx } from './Guide'
 import { Icon, type IconName } from './Icon'
 import type { Pin } from './MapView'
 import Story from './Story'
-import { Loading, Notice, SaveButton, type TripRow } from './ui'
+import { Loading, Notice, SaveButton, type TripRow, tripsNear } from './ui'
 
 const MapView = dynamic(() => import('./MapView'), { ssr: false })
 const Photoreal = dynamic(() => import('./Photoreal'), { ssr: false })
@@ -33,9 +34,9 @@ export function AddToTrip({ place, cityId }: { place: Place; cityId?: number }) 
   const { data } = useApi<{ trips: TripRow[] }>('/api/trips')
   const [trip, setTrip] = useState('')
   const [state, setState] = useState<{ busy?: boolean; msg?: string; error?: Error; hotel?: string }>({})
-  const id = trip || data?.trips[0]?.id || ''
+  const mine = data ? tripsNear(data.trips, place) : [], id = trip || mine[0]?.id || ''
   const hotel = place.kind === 'hotel', listed = place.id.startsWith('lm:')
-  if (data && !data.trips.length) return <Link className="btn w-full" href={`/plan?${listed ? `include=${encodeURIComponent(place.id)}&` : ''}${cityId ? `city=${cityId}` : ''}`}>{listed ? `Start a trip with ${place.name}` : 'Plan a trip here first'}</Link>
+  if (data && !mine.length) return <div className="space-y-2">{data.trips.length > 0 && <p className="text-sm text-mist">None of your trips comes near here.</p>}<Link className="btn w-full" href={`/plan?${listed ? `include=${encodeURIComponent(place.id)}&` : ''}${cityId ? `city=${cityId}` : ''}`}>{listed ? `Start a trip with ${place.name}` : 'Plan a trip here first'}</Link></div>
   const add = async () => {
     setState({ busy: true })
     try {
@@ -54,7 +55,7 @@ export function AddToTrip({ place, cityId }: { place: Place; cityId?: number }) 
   return (
     <div className="space-y-2">
       <div className="flex gap-2">
-        <select aria-label="Trip" className="input" value={id} onChange={(e) => setTrip(e.target.value)}>{data?.trips.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
+        <select aria-label="Trip" className="input" value={id} onChange={(e) => setTrip(e.target.value)}>{mine.map((t) => <option key={t.id} value={t.id}>{t.title}, {day(t.startDate, { day: 'numeric', month: 'short' })}</option>)}</select>
         <button className="btn" disabled={!id || state.busy} onClick={add}>{state.busy ? 'Saving' : hotel ? 'Stay here' : 'Add to trip'}</button>
       </div>
       {state.msg && <p role="status" className="text-sm">{state.msg} <Link className="link" href={`/trips/${id}`}>Open itinerary</Link></p>}
@@ -62,6 +63,16 @@ export function AddToTrip({ place, cityId }: { place: Place; cityId?: number }) 
       {state.error && <Notice error={state.error} />}
     </div>
   )
+}
+
+/** Puts a whole route from the map onto a trip in one step. */
+function RouteToTrip({ places, trips }: { places: Place[]; trips: TripRow[] }) {
+  const fit = places.filter((x) => !x.viewOnly && x.kind !== 'hotel'), mine = fit.length ? tripsNear(trips, fit[0]) : []
+  const [trip, setTrip] = useState(''), [s, set] = useState<{ busy?: boolean; msg?: string; error?: Error }>({})
+  const id = trip || mine[0]?.id || ''
+  if (!mine.length) return null
+  const add = async () => { set({ busy: true }); try { const t = await api<Trip>(`/api/trips/${id}`, { type: 'addPlaces', places: fit.map((x) => ({ ...x, website: x.website || undefined })) }), left = fit.filter((x) => t.unscheduled.includes(x.name)); set({ msg: left.length ? `Added. No day has room yet for ${left.map((x) => x.name).join(', ')}.` : 'Added to your itinerary.' }) } catch (e) { set({ error: e as Error }) } }
+  return <div className="mt-5 space-y-2"><div className="flex gap-2"><select aria-label="Trip" className="input" value={id} onChange={(e) => setTrip(e.target.value)}>{mine.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select><button className="btn shrink-0" disabled={s.busy} onClick={add}>{s.busy ? 'Saving' : `Add ${fit.length > 1 ? `all ${fit.length}` : 'it'} to trip`}</button></div>{s.msg && <p role="status" className="text-sm">{s.msg} <Link className="link" href={`/trips/${id}`}>Open itinerary</Link></p>}{s.error && <Notice error={s.error} />}</div>
 }
 
 function NearbyList({ at, kind, title, skip, onPick }: { at: LatLng; kind: 'sight' | 'hotel'; title: string; skip: string; onPick: (p: Place) => void }) {
@@ -90,28 +101,31 @@ function Photos({ photos }: { photos: { url: string; page: string; title: string
   )
 }
 
-function LandmarkInfo({ l }: { l: Landmark }) {
-  const { data, error, loading, reload } = useApi(`/api/landmark/${l.slug}`)
-  const osm = useApi<{ places: Place[] }>(`/api/nearby?lat=${l.lat}&lng=${l.lng}&kind=sight&radius=300`)
+/** Everything a source says about a place: photographs and article first, then the facts of a visit. */
+function PlaceInfo({ x, mark }: { x: Place; mark?: Landmark }) {
+  const { data, error, loading, reload } = useAbout(x)
+  // Our own landmark list has no hours or fees, so those come from the same place on the map.
+  const osm = useApi<{ places: Place[] }>(mark ? `/api/nearby?lat=${x.lat}&lng=${x.lng}&kind=sight&radius=300` : null)
   const match = osm.data?.places.find((p) => p.openingHours || p.fee || p.website)
-  const same = match && (match.name.toLowerCase().includes(l.name.toLowerCase().slice(0, 8)) || l.name.toLowerCase().includes(match.name.toLowerCase().slice(0, 8))) ? match : undefined
-  const a = data?.article
-  const history = a && Object.entries(a.sections as Record<string, string>).find(([k]) => /^(history|origin|construction|background)/i.test(k))
-  const site = same?.website
+  const same = !mark ? x : match && (match.name.toLowerCase().includes(x.name.toLowerCase().slice(0, 8)) || x.name.toLowerCase().includes(match.name.toLowerCase().slice(0, 8))) ? match : undefined
+  const a = data?.article, sight = x.kind === 'sight'
+  const history = a && Object.entries(a.sections).find(([k]) => /^(history|origin|construction|background|geology|formation)/i.test(k))
+  const site = same?.website && /^https?:/.test(same.website) ? same.website : undefined
   return (
     <div className="space-y-7">
       {loading && <Loading>Opening the article</Loading>}
       {error && <Notice error={error} retry={reload} />}
-      {data?.photos.length > 0 && <Photos key={l.slug} photos={data.photos} />}
-      {a && <div><p className="prose-text">{a.intro.split('\n').slice(0, 2).join('\n\n')}</p>{history && <details className="mt-4"><summary className="link">Read its history</summary><p className="prose-text mt-3">{history[1].slice(0, 2400)}</p></details>}<p className="mt-3 text-sm text-mist">From <a className="link" href={a.url} target="_blank" rel="noreferrer">{a.source}</a></p></div>}
+      {!!data?.photos.length && <Photos key={x.id} photos={data.photos} />}
+      {a && <div><p className="prose-text">{a.intro.split('\n').slice(0, 2).join('\n\n')}</p>{history && history[1].length > 40 && <details className="mt-4"><summary className="link">Read its history</summary><p className="prose-text mt-3">{history[1].slice(0, 2400)}</p></details>}<p className="mt-3 text-sm text-mist">From <a className="link" href={a.url} target="_blank" rel="noreferrer">{a.source}</a></p></div>}
       <dl className="grid grid-cols-[8rem_1fr] gap-y-3 border-t border-line pt-5">
-        <dt className="text-mist">Location</dt><dd className="num"><a className="link" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lng}#map=16/${l.lat}/${l.lng}`}>{l.lat.toFixed(4)}, {l.lng.toFixed(4)}</a></dd>
-        <dt className="text-mist">Time needed</dt><dd>{l.visitMinutes ? <>About {duration(l.visitMinutes)} <span className="text-sm text-amber">our planning estimate</span></> : 'A trek of several days'}</dd>
+        <dt className="text-mist">Location</dt><dd className="num"><a className="link" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${x.lat}&mlon=${x.lng}#map=16/${x.lat}/${x.lng}`}>{x.lat.toFixed(4)}, {x.lng.toFixed(4)}</a></dd>
+        {sight && (x.visitMinutes || x.viewOnly) && <><dt className="text-mist">Time needed</dt><dd>{x.visitMinutes ? <>About {duration(x.visitMinutes)} <span className="text-sm text-amber">our planning estimate</span></> : mark ? 'A trek of several days' : 'Not a visit by itself'}</dd></>}
         <dt className="text-mist">Hours</dt><dd>{osm.loading ? 'Checking' : same?.openingHours ?? 'Not published in our sources'}</dd>
-        <dt className="text-mist">Entry fee</dt><dd>{osm.loading ? 'Checking' : same?.fee ?? 'Not published in our sources'}</dd>
-        <dt className="text-mist">Check first</dt><dd>{site ? <a className="link" href={site} target="_blank" rel="noreferrer">Official site</a> : <a className="link" target="_blank" rel="noreferrer" href={`https://www.google.com/search?q=${encodeURIComponent(`${l.name} official site tickets opening hours`)}`}>Find the official site</a>}</dd>
+        {sight && <><dt className="text-mist">Entry fee</dt><dd>{osm.loading ? 'Checking' : same?.fee ?? 'Not published in our sources'}</dd></>}
+        <dt className="text-mist">Check first</dt><dd className="truncate">{site ? <a className="link" href={site} target="_blank" rel="noreferrer">Official site</a> : <a className="link" target="_blank" rel="noreferrer" href={`https://www.google.com/search?q=${encodeURIComponent(`${x.name} official site${sight ? ' tickets opening hours' : ''}`)}`}>Find the official site</a>}</dd>
+        {!mark && <><dt className="text-mist">Source</dt><dd>{x.source}</dd></>}
       </dl>
-      {same && <p className="text-sm text-mist">Hours and fee from OpenStreetMap contributors.</p>}
+      {mark && same && <p className="text-sm text-mist">Hours and fee from OpenStreetMap contributors.</p>}
     </div>
   )
 }
@@ -179,7 +193,7 @@ export default function Explorer(p: ExplorerProps) {
   const mark = sel && p.landmarks.find((l) => l.id === sel.id)
 
   // The flight visits the landmarks we know best; elsewhere, the first named sights around.
-  const stops = useMemo(() => { const own = p.landmarks.filter((l) => !l.viewOnly); return (own.length > 1 ? own : [...p.landmarks, ...(near.data?.places ?? []).filter((x) => x.kind === 'sight')]).slice(0, 7) }, [p.landmarks, near.data])
+  const stops = useMemo(() => { const own = p.landmarks.filter((l) => !l.viewOnly); return (own.length > 1 ? own : [...p.landmarks, ...(near.data?.places ?? []).filter((x) => x.kind === 'sight' && !x.viewOnly)]).slice(0, 7) }, [p.landmarks, near.data])
   const flight = useRef<Place[]>([])
   const go = (i: number) => { const x = flight.current[i]; if (!x) return; keep(x); setPicked(x.id); setStory(i); setTab(null) }
 
@@ -188,6 +202,7 @@ export default function Explorer(p: ExplorerProps) {
   const inset = useMemo(() => (phone ? { bottom: tab ? Math.round(innerHeight * 0.52) : 0, lift: story != null ? 120 : 0 } : { right: tab ? 432 : 0 }), [phone, tab, story])
   const now = sky.data?.forecast?.value.now, best: number[] | undefined = sky.data?.season?.value.best
   const plan = p.wide || p.kind === 'destination' ? `/plan?from=${encodeURIComponent(`${p.kind === 'destination' ? 'destination' : 'place'}~${p.id}~${p.name}`)}` : `/plan?city=${p.cityId}`
+  const here = trips.data && tripsNear(trips.data.trips, p.at)[0] // the companion works on the trip that comes here, not on whichever is newest
   const heading = { overview: p.name, activities: 'Things to do', stays: 'Where to stay', itinerary: 'Your route', companion: 'Companion', place: sel?.name ?? p.name }
   const row = 'flex w-full justify-between gap-4 border-b border-line py-2.5 text-left hover:text-sea'
 
@@ -249,27 +264,19 @@ export default function Explorer(p: ExplorerProps) {
               <ol className="space-y-1">{tour.map((id, i) => <li key={id} className="flex items-baseline gap-3 py-1"><b className="num text-sea">{i + 1}</b><span className="flex-1">{get(id)?.name}{route.data?.legs[i - 1] && <span className="block text-sm text-mist">{route.data.legs[i - 1].km.toFixed(1)} km, {duration(route.data.legs[i - 1].minutes)} from the previous stop</span>}</span><button className="link text-sm" aria-label={`Remove ${get(id)?.name}`} onClick={() => setTour(tour.filter((x) => x !== id))}>Remove</button></li>)}</ol>
               <div className="mt-4 flex gap-2">{MODES.map(([m, l]) => <button key={m} className="choice" aria-pressed={mode === m} onClick={() => setMode(m)}>{l}</button>)}</div>
               <div className="mt-3">{tour.length < 2 ? <p className="text-sm text-mist">Add a second place to draw the route.</p> : route.loading ? <Loading>Finding the way</Loading> : route.error?.code === 'no_timetables' ? <div><p>Timetables are not available inside Voyara. Open each leg in Google Maps:</p><ul className="mt-2">{tour.slice(1).map((id, i) => <li key={id}><a className="link inline-block py-1" target="_blank" rel="noreferrer" href={mapsLink([kept.get(tour[i])!, kept.get(id)!], 'transit')}>{get(tour[i])?.name} to {get(id)?.name}</a></li>)}</ul></div> : route.error ? <Notice error={route.error} /> : route.data && <p><b className="num">{route.data.km.toFixed(1)} km, {duration(route.data.minutes)}</b><span className="block text-sm text-mist">{route.data.source}</span></p>}</div>
+              {trips.data && <RouteToTrip key={tour.join()} places={tour.map((id) => get(id)!).filter(Boolean)} trips={trips.data.trips} />}
             </section> : <p className="text-mist">Choose places on the map and add them to a route here. Voyara draws the way between them and adds up the distance.</p>}
             <section className="border-t border-line pt-6"><h3>Your trips</h3>
               {trips.loading ? <Loading /> : trips.error ? <Notice error={trips.error} retry={trips.reload} /> : trips.data?.trips.length ? <ul>{trips.data.trips.slice(0, 4).map((t) => <li key={t.id}><Link className={row} href={`/trips/${t.id}`}><span>{t.title}<span className="block text-sm text-mist">{day(t.startDate, { day: 'numeric', month: 'short', year: 'numeric' })}, {t.days} days</span></span>{t.total && <span className="num text-sm">{money(+t.total, t.currency)}</span>}</Link></li>)}</ul> : <p className="mt-1 text-mist">None yet.</p>}
               {p.cityId && <Link className="btn btn-quiet mt-5" href={plan}>Plan a trip here</Link>}</section>
           </div>}
 
-          {tab === 'companion' && (trips.data ? <>{trips.data.trips[0] && <p className="border-b border-line pb-3 text-sm text-mist">Changing <Link className="link" href={`/trips/${trips.data.trips[0].id}`}>{trips.data.trips[0].title}</Link></p>}<div className="min-h-0 flex-1"><Chat tripId={trips.data.trips[0]?.id} onChange={trips.reload} /></div></> : trips.error ? <Notice error={trips.error} retry={trips.reload} /> : <Loading />)}
+          {tab === 'companion' && (trips.data ? <>{here && <p className="border-b border-line pb-3 text-sm text-mist">Changing <Link className="link" href={`/trips/${here.id}`}>{here.title}</Link></p>}<div className="min-h-0 flex-1"><Chat key={here?.id} tripId={here?.id} onChange={trips.reload} /></div></> : trips.error ? <Notice error={trips.error} retry={trips.reload} /> : <Loading />)}
 
           {tab === 'place' && (sel ? <div className="space-y-5">
             {sel.viewOnly ? <p className="text-sm text-mist">{mark ? 'Reached by a trek of several days, so it cannot be added as a day visit.' : 'Shown to help you find your way. It is not a visit the itinerary can schedule.'}</p> : <AddToTrip key={`add:${sel.id}`} place={sel} cityId={p.cityId} />}
             <div className="flex gap-2"><button className="btn btn-quiet btn-small flex-1" onClick={() => toggle(sel)}><Icon name="route" className="size-4" />{tour.includes(sel.id) ? 'Remove from route' : 'Add to route'}</button><a className="btn btn-quiet btn-small flex-1" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${sel.lat},${sel.lng}`}><Icon name="pin" className="size-4" />Directions</a></div>
-            {mark ? <LandmarkInfo key={`info:${mark.id}`} l={mark} /> : (
-              <dl className="grid grid-cols-[7rem_1fr] gap-y-2">
-                <dt className="text-mist">Location</dt><dd className="num">{sel.lat.toFixed(4)}, {sel.lng.toFixed(4)}</dd>
-                <dt className="text-mist">Hours</dt><dd>{sel.openingHours ?? 'Not published'}</dd>
-                {sel.visitMinutes && <><dt className="text-mist">Time needed</dt><dd>About {duration(sel.visitMinutes)} <span className="text-sm text-amber">our planning estimate</span></dd></>}
-                {sel.kind === 'sight' && <><dt className="text-mist">Entry fee</dt><dd>{sel.fee ?? 'Not published'}</dd></>}
-                {sel.website && /^https?:/.test(sel.website) && <><dt className="text-mist">Website</dt><dd className="truncate"><a className="link" href={sel.website} target="_blank" rel="noreferrer">{new URL(sel.website).hostname}</a></dd></>}
-                <dt className="text-mist">Source</dt><dd>{sel.source}</dd>
-              </dl>
-            )}
+            <PlaceInfo key={`info:${sel.id}`} x={sel} mark={mark} />
             {sel.kind === 'sight' && <div key={`near:${sel.id}`} className="space-y-6 border-t border-line pt-5"><NearbyList at={sel} kind="sight" title="Nearby attractions" skip={sel.name} onPick={pick} /><NearbyList at={sel} kind="hotel" title="Nearby hotels" skip={sel.name} onPick={pick} /></div>}
           </div> : <p className="text-mist">Choose a place on the map to read about it.</p>)}
         </div>

@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { api, CURRENCIES, useApi } from '@/lib/client'
+import Account from './Account'
 import { FOODS, INTERESTS, PACES, STYLES } from './PlanForm'
 import { Choices, Loading, Notice } from './ui'
 export default function Profile({ countries }: { countries: [string, string][] }) {
@@ -24,6 +25,7 @@ export default function Profile({ countries }: { countries: [string, string][] }
         <Choices label="Food" options={FOODS} value={p.food ?? 'any'} onChange={(food) => up({ food })} />
         <Choices label="Interests" options={INTERESTS} value={p.interests ?? []} onChange={(v) => up({ interests: (p.interests ?? []).includes(v) ? p.interests.filter((x: string) => x !== v) : [...(p.interests ?? []), v] })} />
         <button className="btn">Save preferences</button>{s.msg && <p role="status">{s.msg}</p>}{s.error && <Notice error={s.error} />}
-      </form></div>
+      </form>
+      {auth.data?.user && <Account />}</div>
   )
 }

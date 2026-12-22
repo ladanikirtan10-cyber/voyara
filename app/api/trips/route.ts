@@ -9,4 +9,4 @@ export const GET = route(async () => {
   const look = (stops: { cityId: number }[]) => { const c = city(stops?.[0]?.cityId); return c && shotNear(c) }
   return { trips: u ? (await listTrips(u.id)).map((t: any) => ({ ...t, shot: look(t.stops) })) : [] }
 })
-export const POST = route(async (req) => { const b = await req.json(); return createTrip((await sessionUser()).id, b.config, typeof b.title === 'string' ? b.title : undefined) })
+export const POST = route(async (req) => { const b = await req.json(); return createTrip((await sessionUser()).id, b.config, typeof b.title === 'string' ? b.title : undefined) }, ['trips', 30, 3600])

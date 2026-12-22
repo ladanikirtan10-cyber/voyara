@@ -1,4 +1,6 @@
 'use client'
+import { useEffect, useState } from 'react'
+import { completeGuide } from '@/lib/about'
 import { day, useApi } from '@/lib/client'
 import { Icon } from './Icon'
 import { Loading, Notice } from './ui'
@@ -25,12 +27,16 @@ const PICK: [string, string[]][] = [['Culture and customs', ['Respect', 'Culture
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, s.lastIndexOf('.', n) + 1 || n))
 
 export function Guide({ type, id, compact, picture = true }: { type: 'country' | 'city' | 'destination'; id: string; compact?: boolean; picture?: boolean }) {
-  const { data, error, loading, reload } = useApi(`/api/destination?type=${type}&id=${id}`)
+  const { data: got, error, loading: asking, reload } = useApi(`/api/destination?type=${type}&id=${id}`)
+  const [data, setData] = useState<any>()
+  useEffect(() => { let live = true; setData(undefined); if (got) got.failed?.length ? completeGuide(got).then((x) => live && setData(x)) : setData(got); return () => { live = false } }, [got])
+  const loading = asking || (!!got && !data)
   if (loading) return <Loading>Opening the guide</Loading>
   if (error) return <Notice error={error} retry={reload} />
+  if (!data) return null
   const arts = [data.guide, data.wikipedia].filter(Boolean)
   const intro = data.wikipedia ?? data.guide
-  if (!intro) return <p className="text-mist">No guide article exists for this place yet.</p>
+  if (!intro) return got?.failed?.length ? <Notice error={new Error('Wikipedia and Wikivoyage are not answering right now.')} retry={reload} /> : <p className="text-mist">No guide article exists for this place yet.</p>
   const found = PICK.flatMap(([label, keys]) => { for (const a of arts) for (const k of keys) if (a.sections[k]) return [{ label, text: a.sections[k] as string, a }]; return [] })
   return (
     <div>

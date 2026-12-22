@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS ai_messages (
   role text NOT NULL, content text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS provider_cache (
   key text PRIMARY KEY, value jsonb NOT NULL, fetched_at timestamptz NOT NULL, expires_at timestamptz NOT NULL);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_hash text;
+CREATE TABLE IF NOT EXISTS rate_limits (key text PRIMARY KEY, n integer NOT NULL, until timestamptz NOT NULL);
 DO $$ BEGIN -- places outside the built-in city list have ids beyond 32 bits
   IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'cities' AND column_name = 'id' AND data_type = 'integer') THEN
     ALTER TABLE cities ALTER COLUMN id TYPE bigint;

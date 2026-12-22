@@ -18,6 +18,9 @@ export type Place = LatLng & {
   what?: string // plain description for lists, e.g. "Beach"
   stay?: Stays // for accommodation, as tagged by the source
   amenities?: string[]; minor?: boolean // a square, memorial or place of worship with no article: worth a stop, not a journey
+  item?: string // Wikidata id, as tagged by the source: proof that an article is about this very place
+  wiki?: string // title of its English Wikipedia article, when the source states one
+  fame?: number // languages the source names it in, a steady measure of how widely a place is known
   viewOnly?: boolean // can be explored but not scheduled as a visit
   source: string
 }

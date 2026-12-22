@@ -1,5 +1,6 @@
 'use client'
 import Link from 'next/link'
+import { haversineKm } from '@/lib/pure'
 import { useEffect, useId, useRef, useState } from 'react'
 import { api, ApiError, useApi } from '@/lib/client'
 import type { Shot } from '@/lib/photos'
@@ -116,7 +117,9 @@ export function SaveButton({ id, name, href, className = '' }: { id: string; nam
   return <button className={`btn btn-quiet ${className}`} aria-pressed={saved} disabled={!data && !error} onClick={() => { setOn(!saved); api('/api/saved', { id, name, href, saved: !saved }).catch(() => setOn(saved)) }}><Icon name="heart" className={`size-4.5 ${saved ? 'fill-coral text-coral' : ''}`} />{saved ? 'Saved' : 'Save'}</button>
 }
 
-export type TripRow = { id: string; title: string; startDate: string; days: number; total: string | null; currency: string; shot?: Shot }
+export type TripRow = { id: string; title: string; startDate: string; days: number; total: string | null; currency: string; shot?: Shot; places?: { id: number; name: string; lat: number; lng: number }[] }
+/** Trips with a stop within a day's reach of a place, nearest first. */
+export const tripsNear = (trips: TripRow[], at: { lat: number; lng: number }) => trips.map((t) => ({ t, d: Math.min(Infinity, ...(t.places ?? []).map((p) => haversineKm(p, at))) })).filter((x) => x.d <= 150).sort((a, b) => a.d - b.d).map((x) => x.t)
 export const TripPicker = ({ trips, value, onChange }: { trips: TripRow[]; value: string; onChange: (id: string) => void }) => (
   <label className="field">Trip<select className="input" value={value} onChange={(e) => onChange(e.target.value)}><option value="">Not linked to a trip</option>{trips.map((t) => <option key={t.id} value={t.id}>{t.title}, {t.startDate}</option>)}</select></label>
 )

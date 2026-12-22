@@ -48,14 +48,24 @@ Destination photographs come from Wikimedia Commons and are stored in `public/ph
 - Sandbox quotes are labelled test data. Expired quotes drop to "estimate".
 - Hotel and flight prices are never served from cache.
 - Money is computed in `lib/budget.ts`. Unknown costs stay unknown and are listed next to the total.
-- Food, transport, insurance and SIM figures are planning assumptions (`ASSUMPTIONS` in the same file), shown as estimates and editable.
+- Food, transport, insurance and SIM figures are planning assumptions (`ASSUMPTIONS` in the same file), shown as estimates and editable. Daily costs follow each country's price level (`lib/prices.ts`): World Bank purchasing power parities for 2025 over market exchange rates, United States = 1.
+- Reading a page never starts a guest session; saving something does.
+
+## How a trip fits together
+
+One trip record feeds every page. `lib/trips.ts` holds the actions, and the itinerary, map, companion, hotels, flights and budget all go through them.
+
+- `lib/planner.ts` picks sights by how widely they are written about (OpenStreetMap's Wikidata and language tags), then schedules around distance, opening hours and the clock on arrival.
+- `lib/journeys.ts` works out the flights or crossings a trip needs from its stops and home city, with the airports in reach. Each has its own fare in the budget, which lapses when dates or travellers change.
+- `components/PlanForm.tsx` both creates a trip and edits one. `components/DayFlight.tsx` flies a planned day in 3D.
+- `lib/wikiread.ts` reads articles and photographs. When Wikimedia refuses the server, `lib/about.ts` asks from the visitor's browser instead.
 
 ## Before launch
 
 - The public OSRM, Postpass, Overpass and Open-Meteo endpoints are not meant for commercial traffic. Host them or buy a plan, then set `OSRM_URL`, `OSRM_FOOT_URL` and `OVERPASS_URL`.
 - Set `CONTACT_URL`, or Wikimedia will rate-limit the server.
-- Add rate limiting at the edge for `/api/hotels`, `/api/flights` and `/api/assistant`, which spend money per call.
-- Password reset and email verification need an email provider and are not built.
+- Requests are limited per address in the database (`lib/limit.ts`). That stops scripts and password guessing, not a distributed attack: add the host's firewall for that.
+- A forgotten password is reset with the recovery code shown at sign-up, because no email is sent. Email verification needs an email provider and is not built.
 
 ## Adaptive 3D environments
 

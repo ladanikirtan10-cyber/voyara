@@ -2,12 +2,13 @@ import { CATEGORIES, type Category, isStay } from './budget'
 import { AppError } from './errors'
 import { country, haversineKm, norm } from './geo'
 import { LANDMARKS, VISA_LINKS } from './landmarks'
-import { findPlaces, mergeRequests, parseCurrency, parseDate, parseMoney, parsePace, parseRequest, parseStyle } from './parse'
+import { mapsLink } from './links'
+import { findPlaces, INTEREST, mergeRequests, parseCurrency, parseDate, parseMoney, parsePace, parseRequest, parseStyle } from './parse'
 import { place } from './places'
 import { readPlaces, stopsFor } from './reader'
 import { nearby } from './providers/osm'
 import { route } from './providers/routing'
-import { forecast } from './providers/weather'
+import { forecast, season } from './providers/weather'
 import { articleFor, wikipedia, wikivoyage } from './providers/wiki'
 import { act, actionSchema, createTrip, getTrip, hotelSearch, hotelSearchSchema, type Trip } from './trips'
 import type { Place } from './types'
@@ -55,6 +56,10 @@ async function answer(text: string, t?: Trip): Promise<string | undefined> {
     const at = c ?? f.landmarks[0] ?? country(code)!
     const { value: w } = await forecast(at)
     return `In ${c?.name ?? country(code)!.name} it is ${Math.round(w.now.temp)}°C now. Next days:\n${bullets(w.days.slice(0, 5).map((d) => `${when(d.date)}: ${Math.round(d.min)} to ${Math.round(d.max)}°C${d.rain == null ? '' : `, ${d.rain}% chance of rain`}`))}\nFrom Open-Meteo. A forecast only reaches a week ahead; the place's page shows its usual seasons.`
+  }
+  if (/\b(best|good|right|ideal) (time|season|months?)\b|\bwhen (should|to|is it best)\b/i.test(text)) {
+    const at = c ?? f.landmarks[0] ?? country(code)!, { value: x } = await season(at), M = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+    return `The most comfortable months in ${c?.name ?? f.landmarks[0]?.name ?? country(code)!.name} are usually ${list(x.best.map((m) => M[m - 1]))}:\n${bullets(x.best.map((m) => `${M[m - 1]}: highs near ${Math.round(x.months[m - 1].high)}°C, ${Math.round(x.months[m - 1].rain)} mm of rain`))}\nWorked out from three years of Open-Meteo records, favouring mild and dry weather. It does not know about crowds or holidays.`
   }
   const topic: [RegExp, RegExp, string][] = [[/\b(eat|food|cuisine|dish|restaurant)/i, /^eat/i, 'food'], [/\b(shop|buy|market)/i, /^buy/i, 'shopping'], [/\b(safe|safety|danger|scam)/i, /safe|healthy/i, 'staying safe'], [/\b(get around|transport|metro|train|taxi)/i, /^get around/i, 'getting around'], [/\b(drink|nightlife|bar)\b/i, /^drink/i, 'nightlife'], [/\b(do|see|visit|attraction)/i, /^(see|do)$/i, 'what to see'], [/\bhistor/i, /^history/i, 'history']]
   const want = topic.find(([re]) => re.test(text))
@@ -137,6 +142,7 @@ export async function respond(text: string, c: Turn): Promise<string> {
     return startTrip(text, c)
   }
   const id = c.tripId, t = await getTrip(c.userId, id)
+  const asks = isQuestion(text) && !/^\s*(can|could) you\b/i.test(text)
   const change = async (a: z.infer<typeof actionSchema>) => { const x = await act(c.userId, id, a); c.changed = true; return x }
   const has = (re: RegExp) => re.test(text)
   const adding = has(/\b(add|include|extra|another|extend|longer|more|visit|insert)\b/i), removing = has(/\b(remove|delete|drop|skip|cancel|take out|shorten|shorter|fewer|cut|don'?t want)\b/i), swapping = has(/\b(replace|swap|change|different|instead of|alternative)\b/i)
@@ -210,6 +216,11 @@ export async function respond(text: string, c: Turn): Promise<string> {
     return `Close to ${at.name}${food && food !== 'any' ? `, tagged ${food}` : ''}:\n${bullets(fit.slice(0, 6).map((p) => `${p.name}${p.cuisine ? `, ${p.cuisine.split(',')[0]}` : ''}${p.openingHours ? `. Hours: ${p.openingHours}` : ''}`))}\nFrom OpenStreetMap, nearest first. Say “add” and a name to put it on the trip.`
   }
 
+  if (has(/\b(train|bus|ferry|boat|metro)\b/i) && asks) {
+    const ends = t.stops.filter((x) => norm(text).includes(norm(x.name)))
+    if (ends.length > 1) { const r = await route(ends.slice(0, 2), 'drive').catch(() => null); return `I have no timetables, so I cannot promise a ${text.match(/\b(train|bus|ferry|boat|metro)\b/i)![0].toLowerCase()}. ${r ? `By road, ${ends[0].name} to ${ends[1].name} is ${Math.round(r.km)} km, about ${Math.round(r.minutes / 5) * 5} minutes. ` : ''}Google Maps shows the connections: ${mapsLink(ends.slice(0, 2), 'transit')}` }
+  }
+
   if (has(/\b(how far|distance|how (do|can) (i|we) get|how long (does it take|to get)|route)\b/i)) {
     const pool: { name: string; lat: number; lng: number }[] = [...placed, ...LANDMARKS.filter((l) => t.stops.some((x) => haversineKm(l, x) < 160)), ...t.stops]
     const q = norm(text), two = [...new Map(pool.filter((p) => q.includes(norm(p.name))).map((p) => [norm(p.name), p])).values()].sort((a, b) => q.indexOf(norm(a.name)) - q.indexOf(norm(b.name)))
@@ -218,13 +229,49 @@ export async function respond(text: string, c: Turn): Promise<string> {
     return `${two[0].name} to ${two[1].name}: ${r.km.toFixed(1)} km, about ${Math.round(r.minutes)} minutes ${mode === 'walk' ? 'on foot' : 'by car'}. ${r.source}.`
   }
 
+  // The party and how they travel
+  const today = new Date().toISOString().slice(0, 10), r = parseRequest(text, today), here = findPlaces(text)
+  const elsewhere = here.cities.some((x) => !t.stops.some((y) => y.cityId === x.city.id || haversineKm(x.city, y) < 15)) || (named == null && (here.unknown ?? []).some((x) => x.nights || adding))
+  if (!asks) {
+    const more = text.match(/\b(?:add|plus|with)?\s*(one|two|another|an?|\d) (?:more |extra |additional )(adults?|child(?:ren)?|kids?|travell?ers?|people|person)\b/i), rooms = text.match(/\b(\d) rooms?\b/i)
+    const patch: Record<string, unknown> = {}
+    if (more) {
+      const k = /^\d$/.test(more[1]) ? +more[1] : /two/i.test(more[1]) ? 2 : 1, ages = r.ages ?? []
+      if (/child|kid/i.test(more[2])) patch.childrenAges = [...t.config.childrenAges, ...Array.from({ length: k }, (_, i) => ages[i] ?? 8)].slice(0, 6)
+      else patch.adults = Math.min(9, t.config.adults + (removing ? -k : k))
+    } else if ((r.adults || r.children != null) && !elsewhere) {
+      if (r.adults) patch.adults = Math.min(9, r.adults)
+      if (r.children != null) patch.childrenAges = Array.from({ length: Math.min(6, r.children) }, (_, i) => r.ages?.[i] ?? t.config.childrenAges[i] ?? 8)
+    } else if (has(/\b(no|without) (kids?|child(ren)?)\b/i)) patch.childrenAges = []
+    if (rooms) patch.rooms = Math.min(5, +rooms[1])
+    if ((patch.adults as number) < 1) return 'A trip needs at least one adult.'
+    if (Object.keys(patch).length) {
+      const adults = (patch.adults as number) ?? t.config.adults
+      patch.rooms = Math.min(adults, (patch.rooms as number) ?? Math.max(t.config.rooms, Math.ceil((adults + ((patch.childrenAges as number[]) ?? t.config.childrenAges).length) / 4)))
+      const x = await change({ type: 'update', patch }), k = x.config.childrenAges
+      return `The trip is now for ${s(x.config.adults, 'adult')}${k.length ? ` and ${k.length} ${k.length > 1 ? 'children' : 'child'} (${k.length > 1 ? 'ages' : 'age'} ${list(k.map(String))})` : ''}, in ${s(x.config.rooms, 'room')}.${recheck(t, x)}\n\n${money(x)}`
+    }
+    const eats = r.food ?? (has(/\b(any food|eat anything|no food (preference|restriction)s?)\b/i) ? 'any' as const : undefined)
+    if (eats && !has(/\brestaurants?\b/i)) { const x = await change({ type: 'update', patch: { food: eats } }), n = x.days.flatMap((d) => d.activities).filter((a) => a.type === 'meal' && a.place).length; return eats === 'any' ? 'Meals can now be anywhere.' : `Meals are now ${eats}. ${n ? `${s(n, 'meal')} ${n > 1 ? 'are' : 'is'} at places tagged ${eats} in OpenStreetMap; the rest are left open for you to choose.` : `OpenStreetMap tags no ${eats} place near your stops, so meals are left open for you to choose.`}` }
+    const way = r.transport ?? (has(/\b(rent|hire) (a |our own )?(car|vehicle)|\bdrive ourselves\b/i) ? 'car' as const : has(/\b(buses|bus|subway|tram)\b/i) ? 'public' as const : undefined)
+    if (way && has(/\b(prefer|use|using|switch|change|rent|hire|by|take|make|want|with|go|instead|drive)\b/i) && !cash1) { const x = await change({ type: 'update', patch: { transport: way } }); return `The trip now runs on ${{ public: 'public transport, with extra time for waiting', taxi: 'taxis', car: 'a rental car' }[way]}, in the schedule and in the budget.\n\n${money(x)}` }
+    const origin = r.places.origin
+    if (origin && has(/\b(leav(e|ing)|depart(ing)?|fly(ing)?|start(ing)?|travel(l?ing)?|coming|come|home)\b/i) && !has(/\bto\b/i)) return flightsText(await change({ type: 'update', patch: { originCity: origin.name } }), `You now leave from ${origin.name}.`)
+    const likes = INTEREST.filter(([re]) => re.test(text)).map((x) => x[1])
+    if (likes.length && has(/\b(more|focus|love|likes?|interested|into|fewer|less)\b/i) && !mentioned(text, placed)) {
+      const off = has(/\b(less|fewer|not (interested|into)|don'?t like)\b/i), interests = off ? t.config.interests.filter((k) => !likes.includes(k)) : [...new Set([...t.config.interests, ...likes])]
+      const was = new Set(placed.map((p) => p.id)), x = await change({ type: 'update', patch: { interests } }), fresh = x.days.flatMap((d) => d.activities).filter((a) => a.type === 'sight' && !was.has(a.place!.id)).map((a) => a.title)
+      return `I ${off ? 'took' : 'put'} ${list(likes.map((k) => ({ scenic: 'scenery', museum: 'museums', religious: 'temples and churches', family: 'family days', sightseeing: 'local sights' })[k] ?? k))} ${off ? 'off' : 'on'} your interests.${fresh.length ? ` New on the trip: ${list(fresh.slice(0, 5))}.` : ' The best known places still fit best, so the days did not change.'}`
+    }
+  }
+
   // Days
-  if (has(/\b(days?|nights?|longer|shorter|extend|shorten)\b/i) && (adding || removing) && day == null && !parsePace(text)) {
+  if (has(/\b(days?|nights?|longer|shorter|extend|shorten)\b/i) && (adding || removing) && day == null && !parsePace(text) && !(elsewhere && !removing)) {
     if (stop == null) return `In which city: ${list(t.stops.map((x) => x.name))}?`
     const m = text.match(/\b(\d+)\s*(?:more |extra |fewer )?(?:days?|nights?)\b/i), n = (m ? +m[1] : 1) * (removing ? -1 : 1), at = t.stops[stop], had = t.selections.hotels?.[stop]
     if (Math.abs(n) > 10) return 'I can change a stay by up to 10 days at a time.'
     const x = await change({ type: 'addDays', cityId: at.cityId, days: n }), h = x.selections.hotels?.[stop]
-    return `${removing ? 'Removed' : 'Added'} ${s(Math.abs(n), 'day')} in ${at.name}, now ${s(x.stops[stop].nights, 'night')}. The trip ends on ${when(x.days.at(-1)!.date)}.${had && !h ? ' The hotel quote was for the old dates, so choose a hotel again.' : had && h && isStay(h) && !isStay(had) ? '' : ''}\n\n${money(x)}`
+    return `${removing ? 'Removed' : 'Added'} ${s(Math.abs(n), 'day')} in ${at.name}, now ${s(x.stops[stop].nights, 'night')}. The trip ends on ${when(x.days.at(-1)!.date)}.${had && !h ? ' The hotel quote was for the old dates, so choose a hotel again.' : ''}\n\n${money(x)}`
   }
   const pace = parsePace(text)
   if (pace && !cheaper) {
@@ -234,7 +281,7 @@ export async function respond(text: string, c: Turn): Promise<string> {
   }
   if (has(/\b(start|arrive|arrival|move|shift|leave|begin)\b/i) && !has(/\bday \d/i)) {
     const d = parseDate(text, new Date().toISOString().slice(0, 10))
-    if (d && !d.assumed) { await change({ type: 'update', patch: { startDate: d.date } }); return `The trip now starts on ${when(d.date)}. Hotel and flight choices were for the old dates, so I cleared them.` }
+    if (d && !d.assumed) { const x = await change({ type: 'update', patch: { startDate: d.date } }); return `The trip now starts on ${when(d.date)} and ends on ${when(x.days.at(-1)!.date)}.${recheck(t, x)}` }
   }
 
   // Places
@@ -256,8 +303,8 @@ export async function respond(text: string, c: Turn): Promise<string> {
     }
     if (p) {
       if (placed.some((x) => x.id === p!.id)) return `${p.name} is already on the trip.`
-      const { id: pid, name, kind, lat, lng, category, openingHours, fee, website, cuisine, diet, visitMinutes, source } = p
-      const x = await change({ type: 'addPlace', place: { id: pid, name, kind, lat, lng, category, openingHours, fee, website, cuisine, diet, visitMinutes, source } }), i = x.days.findIndex((d) => d.activities.some((a) => a.place?.id === pid))
+      const { id: pid, name, kind, lat, lng, category, openingHours, fee, website, cuisine, diet, visitMinutes, source, item, wiki, fame } = p
+      const x = await change({ type: 'addPlace', place: { id: pid, name, kind, lat, lng, category, openingHours, fee, website, cuisine, diet, visitMinutes, source, item, wiki, fame } }), i = x.days.findIndex((d) => d.activities.some((a) => a.place?.id === pid))
       return i < 0 ? `${name} is saved, but no day has room for it. Add a day or remove something.` : `${name} is on day ${i + 1}.\n${showDay(x, i)}`
     }
     const read = await readPlaces(findPlaces(text))
@@ -265,8 +312,14 @@ export async function respond(text: string, c: Turn): Promise<string> {
     const other = read.cities.find((x) => x.city.id && !t.stops.some((y) => y.cityId === x.city.id))
     if (other) {
       const n = other.nights ?? 2
-      const x = await change({ type: 'update', patch: { stops: [...t.config.stops, { cityId: other.city.id, nights: n }] } })
-      return `Added ${s(n, 'night')} in ${other.city.name} (${country(other.city.country)?.name}) at the end of the trip. Hotel and flight choices were for the old route, so I cleared them.\n\n${money(x)}`
+      // Where it adds the least travel, unless the traveller says otherwise. The first stop stays first.
+      const way = (l: { lat: number; lng: number }[]) => l.slice(1).reduce((k, p, j) => k + haversineKm(l[j], p), 0)
+      const with_ = (k: number) => [...t.stops.slice(0, k), other.city, ...t.stops.slice(k)]
+      const spots = t.stops.map((_, k) => k + 1), after = named != null && has(/\bafter\b/i) ? named + 1 : has(/\b(at the end|last|finally)\b/i) ? t.stops.length : undefined
+      const k = after ?? spots.sort((a, b) => way(with_(a)) - way(with_(b)))[0], stops = [...t.config.stops]
+      stops.splice(k, 0, { cityId: other.city.id, nights: n })
+      const x = await change({ type: 'update', patch: { stops } })
+      return `Added ${s(n, 'night')} in ${other.city.name} (${country(other.city.country)?.name}) after ${t.stops[k - 1].name}. The trip now ends on ${when(x.days.at(-1)!.date)}.${recheck(t, x)}\n\n${money(x)}`
     }
     return `I could not find that place in OpenStreetMap or the landmark list near your stops. Check the spelling, or pick it on the map from ${list(t.stops.map((x) => x.name))}'s page.`
   }
@@ -274,7 +327,7 @@ export async function respond(text: string, c: Turn): Promise<string> {
   const style = parseStyle(text)
   if (cheaper) return savingsText(t)
   if (style && has(/\b(make|switch|change|go|want|prefer)\b/i)) return `The trip is now planned at a ${style} level. ${money(await change({ type: 'update', patch: { style } }))}`
-  if (has(/\b(flights?|fly)\b/i)) return 'Open Flights from this trip: it fills in your dates and party and links to live fares. Enter the fare you find there, and the budget counts it.'
+  if (has(/\b(flights?|fly)\b/i)) return flightsText(t)
   if (has(/\b(cost|budget|total|how much|spend|expens)/i)) return money(t)
   if (day != null) return showDay(t, day)
   if (has(/\b(itinerary|plan|schedule|summary|overview)\b/i) && !has(/tell me about/i)) return t.days.map((d) => `Day ${d.index + 1}, ${d.cityName}: ${list(d.activities.filter((a) => a.type === 'sight').map((a) => a.title)) || 'travel and rest'}`).join('\n')
@@ -283,6 +336,18 @@ export async function respond(text: string, c: Turn): Promise<string> {
     return like.length ? `Not on your trip yet, in ${at.name}:\n${bullets(like.slice(0, 7).map((p) => `${p.name}, ${p.category}`))}\nSay “add” and a name to include one.` : `Nothing else is mapped near ${at.name}.`
   }
   return (await answer(text, t)) ?? `I did not follow that. ${HELP_TRIP}`
+}
+
+/** What a change of dates or party makes out of date. Only what the traveller had actually entered is mentioned. */
+function recheck(was: Trip, now: Trip) {
+  const out: string[] = [], hotels = (t: Trip) => Object.values(t.selections.hotels ?? {})
+  if (hotels(was).some((h) => h.total != null) && hotels(now).filter((h) => h.total != null).length < hotels(was).filter((h) => h.total != null).length) out.push(`${hotels(now).length ? 'Your hotels stay on the trip, but their' : 'Hotel'} prices were for the old plan, so check them again.`)
+  if (was.journeys.some((j) => j.fare || j.flight) && now.journeys.some((j) => !j.fare && !j.flight)) out.push('The same goes for fares.')
+  return out.length ? ` ${out.join(' ')}` : ''
+}
+function flightsText(t: Trip, first = '') {
+  if (!t.journeys.length) return `${first ? `${first} ` : ''}${t.config.originCity || t.config.originAirport ? 'This trip needs no flights.' : 'Tell me which city you leave from, for example “we fly from Delhi”, and I will list the flights this trip needs.'}`
+  return `${first ? `${first} ` : ''}This trip needs:\n${bullets(t.journeys.map((j) => `${j.title}, ${when(j.depart)}${j.return ? ` and ${when(j.return)}` : ''}: ${j.from ? `${j.from.iata} to ${j.to!.iata}, ${j.km.toLocaleString('en')} km. Live fares: ${j.links[0].url}` : j.note}`))}\nI have no fare feed. Enter the fares you find on the Flights page and the budget counts them.`
 }
 
 export const friendly = (e: unknown) => { if (e instanceof AppError) return e.message; throw e }
