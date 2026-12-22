@@ -42,3 +42,14 @@ Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Postpass, Overpass, OS
 - Set `CONTACT_URL`, or Wikimedia will rate-limit the server.
 - Add rate limiting at the edge for `/api/hotels`, `/api/flights` and `/api/assistant`, which spend money per call.
 - Password reset and email verification need an email provider and are not built.
+
+## Adaptive 3D environments
+
+Every destination opens in one of six environments: coast, mountain, urban, heritage, nature or desert. Each uses the same real data (AWS terrain, Sentinel-2 imagery, OpenStreetMap geometry through OpenFreeMap) and changes the light, colours, drawn features and the kinds of place offered. Heights are never exaggerated and no geography is invented.
+
+- `lib/environments.ts`: 26 listed destinations with real coordinates, cameras and characteristics, plus `classify()`, which works out the characteristics of any other place from counts measured in OpenStreetMap (`/api/environment`). The first characteristic picks the environment; the others add their own places to look for.
+- `lib/scenes.ts`: how each environment is drawn. `lib/themes.ts`: beaches, peaks, cable cars, dunes and so on, as OpenStreetMap tags.
+- `components/MapView.tsx`: the one map used everywhere. Only the open destination's tiles load, with coarser tiles towards the horizon, a lower pixel ratio and smaller cache on phones, and full clean-up on leaving. Without WebGL it falls back to the standard OpenStreetMap map.
+- Places reached only by a multi-day trek have a visit time of 0 in `lib/landmarks.ts`: they can be explored but never scheduled.
+- Photorealistic city meshes need `GOOGLE_MAP_TILES_BROWSER_KEY` (Google Map Tiles API, billing account required). Without it the app uses mapped building heights and says so.
+- Satellite imagery is the 2016 cloudless mosaic at about 10 m, so newer reclaimed land or buildings may be missing from it.

@@ -3,6 +3,8 @@ import { AppError } from '../errors'
 import { getJson } from '../http'
 import { haversineKm } from '../geo'
 import type { LatLng, Place } from '../types'
+import { type ThemeId, THEMES } from '../themes'
+import type { Signals } from '../environments'
 
 // Free public servers with the same data, each asked only when the one before it fails. The main one often drops a
 // single connection when busy, so it gets one more try at the end.
@@ -55,31 +57,73 @@ const SQL: Record<Place['kind'], string> = {
 }
 const OSM_TYPE: Record<string, string> = { N: 'node', W: 'way', R: 'relation' }
 
-/** The same OpenStreetMap data from Geofabrik's Postpass service, in Overpass's element shape. */
-async function postpass(at: LatLng, kind: Place['kind'], radius: number) {
-  const dLat = radius / 111_320, dLng = Math.min(180, dLat / Math.max(0.01, Math.cos((at.lat * Math.PI) / 180)))
-  const box = [Math.max(-180, at.lng - dLng), Math.max(-90, at.lat - dLat), Math.min(180, at.lng + dLng), Math.min(90, at.lat + dLat)].map((n) => n.toFixed(5))
-  const order = kind === 'sight' ? '(SELECT count(*) FROM jsonb_object_keys(tags)) DESC' : `geom <-> ST_SetSRID(ST_MakePoint(${at.lng.toFixed(5)},${at.lat.toFixed(5)}),4326)`
-  const sql = `SELECT osm_type, osm_id, tags, ST_X(ST_Centroid(geom)) AS lon, ST_Y(ST_Centroid(geom)) AS lat FROM postpass_pointpolygon WHERE ${SQL[kind]} AND tags ? 'name' AND geom && ST_MakeEnvelope(${box.join(',')},4326) ORDER BY ${order} LIMIT 250`
-  const j = await getJson('https://postpass.geofabrik.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ 'options[geojson]': 'false', data: sql }), signal: AbortSignal.timeout(15_000) }, 'OpenStreetMap Postpass')
+const themeSql = (t: ThemeId) => `(${THEMES[t].tags.map(([k, vs]) => `tags->>'${k}' IN (${vs.map((x) => `'${x}'`).join(',')})`).join(' OR ')})${THEMES[t].wikidata ? " AND tags ? 'wikidata'" : ''}`
+const themeFilter = (t: ThemeId, a: string) => THEMES[t].tags.map(([k, vs]) => `nwr["${k}"~"^(${vs.join('|')})$"]["name"]${THEMES[t].wikidata ? '["wikidata"]' : ''}${a};`).join('')
+
+export const boxAround = (at: LatLng, metres: number) => {
+  const dLat = metres / 111_320, dLng = Math.min(180, dLat / Math.max(0.01, Math.cos((at.lat * Math.PI) / 180)))
+  return [Math.max(-180, at.lng - dLng), Math.max(-90, at.lat - dLat), Math.min(180, at.lng + dLng), Math.min(90, at.lat + dLat)].map((n) => n.toFixed(5)).join(',')
+}
+async function sql(text: string, ms = 15_000) {
+  const j = await getJson('https://postpass.geofabrik.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ 'options[geojson]': 'false', data: text }), signal: AbortSignal.timeout(ms) }, 'OpenStreetMap Postpass')
   if (!Array.isArray(j.result)) throw new AppError('provider_error', 'OpenStreetMap Postpass sent an unreadable reply.', 502)
-  const elements = j.result.map((r: any) => ({ type: OSM_TYPE[r.osm_type], id: Math.abs(r.osm_id), tags: r.tags, lat: r.lat, lon: r.lon }))
-  return { elements: elements.filter((e: any) => haversineKm(at, { lat: e.lat, lng: e.lon }) * 1000 <= radius) }
+  return j.result as any[]
 }
 
-export async function nearby(at: LatLng, kind: Place['kind'], radius: number, limit = 40): Promise<Place[]> {
+/** The same OpenStreetMap data from Geofabrik's Postpass service, in Overpass's element shape. */
+async function postpass(at: LatLng, kind: Place['kind'] | ThemeId, radius: number) {
+  const theme = THEMES[kind as ThemeId]
+  const order = theme?.order === 'ele' ? `CASE WHEN tags->>'ele' ~ '^[0-9]{1,4}([.][0-9]+)?$' THEN (tags->>'ele')::numeric ELSE 0 END DESC` : kind === 'sight' || theme?.wikidata ? '(SELECT count(*) FROM jsonb_object_keys(tags)) DESC' : `geom <-> ST_SetSRID(ST_MakePoint(${at.lng.toFixed(5)},${at.lat.toFixed(5)}),4326)`
+  const rows = await sql(`SELECT osm_type, osm_id, tags, ST_X(ST_Centroid(geom)) AS lon, ST_Y(ST_Centroid(geom)) AS lat FROM postpass_pointpolygon WHERE ${theme ? themeSql(kind as ThemeId) : SQL[kind as Place['kind']]} AND tags ? 'name' AND geom && ST_MakeEnvelope(${boxAround(at, radius)},4326) ORDER BY ${order} LIMIT 250`)
+  const elements = rows.map((r) => ({ type: OSM_TYPE[r.osm_type], id: Math.abs(r.osm_id), tags: r.tags, lat: r.lat, lon: r.lon }))
+  return { elements: elements.filter((e) => haversineKm(at, { lat: e.lat, lng: e.lon }) * 1000 <= radius) }
+}
+
+const metres = (s?: string) => { const n = Number.parseFloat(s ?? ''); return /^\d{1,4}(\.\d+)?( ?m)?$/.test(s ?? '') ? Math.round(n) : undefined }
+/** Adds what a theme knows about a place. Heights are the ones mapped in OpenStreetMap, never computed. */
+export function themed(p: Place, tags: Record<string, string>, id: ThemeId): Place {
+  const t = THEMES[id], elevation = metres(tags.ele)
+  return { ...p, category: t.kind ? undefined : t.category, visitMinutes: t.viewOnly || t.kind ? undefined : t.visit, elevation, viewOnly: t.viewOnly, what: tags.natural === 'volcano' ? 'Volcano' : t.one }
+}
+
+export async function nearby(at: LatLng, kind: Place['kind'] | ThemeId, radius: number, limit = 40): Promise<Place[]> {
+  const theme = THEMES[kind as ThemeId]
   const key = `osm:${kind}:${at.lat.toFixed(3)},${at.lng.toFixed(3)}:${radius}`
   const { value } = await cached(key, 7 * 86400, async () => {
-    const q = `[out:json][timeout:20];(${FILTERS[kind](`(around:${radius},${at.lat},${at.lng})`)});out center tags 250;`
+    const around = `(around:${radius},${at.lat},${at.lng})`
+    const q = `[out:json][timeout:20];(${theme ? themeFilter(kind as ThemeId, around) : FILTERS[kind as Place['kind']](around)});out center tags 250;`
     // Postpass answers in about a second; the Overpass servers are often full, so they are the backup.
     const j = process.env.OVERPASS_URL ? await overpass(q) : await postpass(at, kind, radius).catch(() => overpass(q))
     const seen = new Set<string>()
     return (j.elements as any[])
-      // Richer tagging is the only notability signal OSM offers.
-      .map((e) => ({ e, p: toPlace(e, kind) }))
+      .map((e) => { const p = toPlace(e, theme ? theme.kind ?? 'sight' : (kind as Place['kind'])); return { e, p: p && theme ? themed(p, e.tags, kind as ThemeId) : p } })
       .filter((x): x is { e: any; p: Place } => !!x.p && !seen.has(x.p.name) && !!seen.add(x.p.name))
+      // Richer tagging is the only notability signal OSM offers.
       .sort((a, b) => Object.keys(b.e.tags).length - Object.keys(a.e.tags).length)
       .map((x) => x.p)
   })
-  return kind === 'sight' ? value.slice(0, limit) : [...value].sort((a, b) => haversineKm(at, a) - haversineKm(at, b)).slice(0, limit)
+  if (theme?.order === 'ele') return [...value].sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0)).slice(0, limit)
+  return kind === 'sight' || theme?.wikidata ? value.slice(0, limit) : [...value].sort((a, b) => haversineKm(at, a) - haversineKm(at, b)).slice(0, limit)
+}
+
+/** Counts of what is mapped around a place; `classify` turns them into characteristics. */
+export async function signals(at: LatLng): Promise<Signals> {
+  const { value } = await cached(`signals:${at.lat.toFixed(2)},${at.lng.toFixed(2)}`, 30 * 86400, async () => {
+    const env = `ST_MakeEnvelope(${boxAround(at, 17_000)},4326)`
+    const [[a], [b]] = await Promise.all([
+      sql(`SELECT count(*) FILTER (WHERE tags->>'natural' IN ('beach','reef')) AS beaches, count(*) FILTER (WHERE tags->>'place' IN ('island','islet')) AS islands, count(*) FILTER (WHERE tags->>'natural' IN ('peak','volcano')) AS peaks, max(CASE WHEN tags->>'natural' IN ('peak','volcano') AND tags->>'ele' ~ '^[0-9]{1,4}([.][0-9]+)?$' THEN (tags->>'ele')::numeric END) AS top, count(*) FILTER (WHERE tags ? 'historic' AND tags ? 'wikidata') AS historic, count(*) FILTER (WHERE tags->>'waterway'='waterfall') AS waterfalls, count(*) FILTER (WHERE tags->>'boundary'='national_park' OR tags->>'leisure'='nature_reserve') AS reserves FROM postpass_pointpolygon WHERE (tags->>'natural' IN ('beach','reef','peak','volcano') OR tags->>'waterway'='waterfall' OR (tags ? 'historic' AND tags ? 'wikidata') OR tags->>'place' IN ('island','islet') OR tags->>'boundary'='national_park' OR tags->>'leisure'='nature_reserve') AND geom && ${env}`, 25_000),
+      sql(`SELECT coalesce(sum(ST_Area(ST_Intersection(ST_MakeValid(geom),${env}))),0)/ST_Area(${env}) AS share FROM postpass_polygon WHERE tags->>'natural' IN ('sand','dune','desert') AND geom && ${env} AND ST_Area(geom) > 0.0001`, 25_000).catch(() => [{ share: 0 }]),
+    ])
+    return { ...Object.fromEntries(Object.entries(a).map(([k, v]) => [k, Number(v ?? 0)])), sandShare: Math.min(1, Number(b.share)) } as Signals
+  })
+  return value
+}
+
+/** Coral reefs as mapped in OpenStreetMap, simplified for the screen. */
+export async function reefs(at: LatLng) {
+  const { value } = await cached(`reefs:${at.lat.toFixed(2)},${at.lng.toFixed(2)}`, 30 * 86400, async () => {
+    const rows = await sql(`SELECT tags->>'name' AS name, ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom,0.0002),5) AS g FROM postpass_polygon WHERE tags->>'natural'='reef' AND geom && ST_MakeEnvelope(${boxAround(at, 30_000)},4326) ORDER BY ST_Area(geom) DESC LIMIT 400`)
+    return { type: 'FeatureCollection' as const, features: rows.filter((r) => r.g).map((r) => ({ type: 'Feature' as const, properties: { name: r.name }, geometry: typeof r.g === 'string' ? JSON.parse(r.g) : r.g })) }
+  })
+  return value
 }

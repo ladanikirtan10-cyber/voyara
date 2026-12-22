@@ -6,7 +6,7 @@ import { api, CURRENCIES, day, money, useApi } from '@/lib/client'
 import type { Trip } from '@/lib/trips'
 import { Empty, Loading, Notice, TripPicker, type TripRow } from './ui'
 
-const STATUS: Record<string, [string, string]> = { confirmed: ['Confirmed price', 'text-ivory'], live_quote: ['Live quote', 'text-ivory'], test_quote: ['Test data', 'text-amber'], estimate: ['Estimate', 'text-amber'], user_entered: ['Your allowance', 'text-ivory'], unknown: ['Not known yet', 'text-mist'] }
+const STATUS: Record<string, [string, string]> = { confirmed: ['Confirmed price', 'text-ink'], live_quote: ['Live quote', 'text-ink'], test_quote: ['Test data', 'text-amber'], estimate: ['Estimate', 'text-amber'], user_entered: ['Your allowance', 'text-ink'], unknown: ['Not known yet', 'text-mist'] }
 const EDITABLE = (c: string) => !['hotels', 'international_flights', 'domestic_flights'].includes(c)
 
 export default function Budget() {
@@ -30,7 +30,7 @@ export default function Budget() {
       <div className="flex flex-wrap items-end justify-between gap-6"><h1>Budget</h1><div className="w-72"><TripPicker trips={trips.data?.trips ?? []} value={id} onChange={(x) => { setT(null); setPick(x) }} /></div></div>
       <div className="mt-10 grid gap-10 md:grid-cols-[1fr_22rem]">
         <div><p className="num font-place text-[clamp(3rem,7vw,5rem)] leading-none">{m(b.total)}</p>
-          <p className="mt-3 max-w-[60ch] text-lg text-ivory/85">{m(b.perPerson)} per person, {m(b.perDay)} a day for {b.days} days.{b.missing.length > 0 && <> This leaves out {b.missing.length} costs not known yet: {b.missing.map((x) => x[0].toLowerCase() + x.slice(1)).join(', ')}.</>}</p>
+          <p className="mt-3 max-w-[60ch] text-lg text-ink/85">{m(b.perPerson)} per person, {m(b.perDay)} a day for {b.days} days.{b.missing.length > 0 && <> This leaves out {b.missing.length} costs not known yet: {b.missing.map((x) => x[0].toLowerCase() + x.slice(1)).join(', ')}.</>}</p>
           {b.taxesAndFees > 0 && <p className="mt-1 text-mist">Taxes and fees stated by providers: {m(b.taxesAndFees)}.</p>}</div>
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (+cap > 0) run({ type: 'update', patch: { budget: +cap } }) }}>
           <div className="grid grid-cols-[1fr_6rem] gap-2"><label className="field">Most you want to spend<input className="input num" type="number" min={1} value={cap} onChange={(e) => setCap(e.target.value)} /></label><label className="field">Currency<select className="input" disabled={s.busy} value={b.currency} onChange={(e) => run({ type: 'update', patch: { currency: e.target.value } })}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label></div>

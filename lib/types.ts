@@ -13,6 +13,9 @@ export type Place = LatLng & {
   stars?: number
   address?: string
   visitMinutes?: number // editorial planning estimate
+  elevation?: number // metres, as tagged by the source
+  what?: string // plain description for lists, e.g. "Beach"
+  viewOnly?: boolean // can be explored but not scheduled as a visit
   source: string
 }
 

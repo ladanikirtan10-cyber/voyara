@@ -22,7 +22,7 @@ function Item({ a, onRemove, busy }: { a: Activity; onRemove: () => void; busy: 
       <span aria-hidden className="absolute bottom-0 left-[5px] top-0 w-0.5 bg-line" />
       {t && t.minutes > 0 && a.type !== 'transfer' && <p className="flex items-center text-sm text-mist" style={{ minHeight: `${Math.min(84, 26 + t.minutes * 0.6)}px` }}><span aria-hidden className="absolute left-[5px] w-0.5 bg-sea" style={{ height: `${Math.min(84, 26 + t.minutes * 0.6)}px` }} />{t.km.toFixed(1)} km, {duration(t.minutes)}{t.basis === 'routed' ? ' by road' : <span className="ml-1.5 text-amber">{t.basis}</span>}</p>}
       <div className="relative flex gap-4 py-2.5">
-        <span aria-hidden className={`absolute -left-8 top-[1.15rem] size-3 rounded-full ${a.type === 'sight' ? 'bg-sea' : a.type === 'meal' ? 'bg-amber' : 'border-2 border-mist bg-midnight'}`} />
+        <span aria-hidden className={`absolute -left-8 top-[1.15rem] size-3 rounded-full ${a.type === 'sight' ? 'bg-sea' : a.type === 'meal' ? 'bg-amber' : 'border-2 border-mist bg-paper'}`} />
         <time className="num w-12 shrink-0 pt-0.5 text-mist">{a.start}</time>
         <div className="min-w-0 flex-1"><p className="text-lg leading-snug">{a.place?.id.startsWith('lm:') ? <Link className="hover:text-sea" href={`/explore/${a.place.id.slice(3)}`}>{a.title}</Link> : a.title}</p>
           <p className="text-sm text-mist">{duration(a.minutes)}{a.place?.openingHours && `. Hours: ${a.place.openingHours}`}{a.place?.fee && `. Entry: ${a.place.fee}`}{a.type === 'transfer' && t && `. ${Math.round(t.km)} km${t.basis === 'routed' ? ' by road' : ', straight-line estimate'}`}</p>
@@ -76,7 +76,7 @@ export default function Workspace({ id }: { id: string }) {
         {trip.unscheduled.length > 0 && <Notice><p>No room yet for {trip.unscheduled.join(', ')}. Add a day or choose a fuller pace.</p></Notice>}
         {err && <Notice error={err} />}
       </div>
-      <nav aria-label="Days" className="mt-8 flex gap-1 overflow-x-auto border-b border-line">{trip.days.map((x, i) => <button key={i} aria-current={i === cur.index ? 'date' : undefined} onClick={() => setD(i)} className="shrink-0 border-b-2 border-transparent px-4 py-2.5 text-left text-mist aria-[current=date]:border-sea aria-[current=date]:text-ivory"><span className="block text-sm">{day(x.date, { weekday: 'short', day: 'numeric', month: 'short' })}</span>{x.cityName}</button>)}</nav>
+      <nav aria-label="Days" className="mt-8 flex gap-1 overflow-x-auto border-b border-line">{trip.days.map((x, i) => <button key={i} aria-current={i === cur.index ? 'date' : undefined} onClick={() => setD(i)} className="shrink-0 border-b-2 border-transparent px-4 py-2.5 text-left text-mist aria-[current=date]:border-sea aria-[current=date]:text-ink"><span className="block text-sm">{day(x.date, { weekday: 'short', day: 'numeric', month: 'short' })}</span>{x.cityName}</button>)}</nav>
       <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
         <section aria-busy={busy} className={busy ? 'opacity-60' : ''}>
           <div className="flex flex-wrap items-center justify-between gap-3"><h2>{cur.cityName}, day {cur.index + 1}</h2><div className="flex gap-1.5">{PACES.map(([p, l]) => <button key={p} disabled={busy} className="choice min-h-9! text-sm" aria-pressed={(trip.config.dayPace[cur.index] ?? trip.config.pace) === p} onClick={() => run({ type: 'setDayPace', day: cur.index, pace: p })}>{l}</button>)}</div></div>
@@ -97,7 +97,7 @@ export default function Workspace({ id }: { id: string }) {
         </div>
       </div>
       <button className="btn fixed bottom-5 right-5 z-30" aria-expanded={chat} onClick={() => setChat(!chat)}>{chat ? 'Close companion' : 'Ask the companion'}</button>
-      {chat && <aside aria-label="Companion" className="fixed inset-x-3 bottom-20 z-30 flex h-[min(34rem,70dvh)] flex-col rounded-lg border border-line bg-deep p-5 sm:left-auto sm:w-[25rem]"><Chat tripId={id} onChange={reload} /></aside>}
+      {chat && <aside aria-label="Companion" className="fixed inset-x-3 bottom-20 z-30 flex h-[min(34rem,70dvh)] flex-col rounded-lg border border-line bg-panel p-5 sm:left-auto sm:w-[25rem]"><Chat tripId={id} onChange={reload} /></aside>}
       {loading && <span className="sr-only" role="status">Updating</span>}
     </div>
   )

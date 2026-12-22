@@ -28,7 +28,7 @@ export default function Stays({ places, mapDown, cityUrl, city, currency, nights
       </div>
       <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div><ul>{list.slice(0, n).map((p) => (
-          <li key={p.id} className={`border-b border-line py-5 ${pick === p.id ? 'bg-deep' : ''}`}>
+          <li key={p.id} className={`border-b border-line py-5 ${pick === p.id ? 'bg-panel' : ''}`}>
             <h3>{p.name}</h3>
             <p className="text-sm text-mist">{[p.stars ? `${p.stars} ${p.stars === 1 ? 'star' : 'stars'}` : 'No star rating on the map', p.address].filter(Boolean).join('. ')}</p>
             <div className="mt-3 flex flex-wrap items-end gap-x-5 gap-y-3">

@@ -6,7 +6,7 @@ import { api, ApiError, useApi } from '@/lib/client'
 export function Notice({ error, retry, children }: { error?: ApiError | Error; retry?: () => void; children?: React.ReactNode }) {
   const off = error instanceof ApiError && error.code === 'not_configured'
   return (
-    <div role={error ? 'alert' : undefined} className={`border-l-2 ${off || !error ? 'border-amber' : 'border-coral'} py-1 pl-4 text-ivory/90`}>
+    <div role={error ? 'alert' : undefined} className={`border-l-2 ${off || !error ? 'border-amber' : 'border-coral'} py-1 pl-4 text-ink/90`}>
       {error && <p>{error.message}</p>}
       {children}
       {retry && !off && <button className="link mt-1" onClick={retry}>Try again</button>}
@@ -36,7 +36,7 @@ function Combo<T>({ label, placeholder, url, render, idOf, onPick, value, big }:
   const pick = (h: T) => { const t = onPick(h) ?? ''; picked.current = t; setQ(t); setOpen(false); setHits([]) }
   return (
     <div className="relative">
-      <input className={`input ${big ? 'h-14 bg-midnight/85! text-lg' : ''}`} role="combobox" aria-label={label} aria-expanded={open && !!hits.length} aria-controls={id} aria-activedescendant={hits[i] ? `${id}-${i}` : undefined} autoComplete="off" placeholder={placeholder} value={q}
+      <input className={`input ${big ? 'h-14 text-lg' : ''}`} role="combobox" aria-label={label} aria-expanded={open && !!hits.length} aria-controls={id} aria-activedescendant={hits[i] ? `${id}-${i}` : undefined} autoComplete="off" placeholder={placeholder} value={q}
         onChange={(e) => setQ(e.target.value)} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => Math.min(x + 1, hits.length - 1)) }
@@ -45,8 +45,8 @@ function Combo<T>({ label, placeholder, url, render, idOf, onPick, value, big }:
           else if (e.key === 'Escape') setOpen(false)
         }} />
       {open && (hits.length > 0 || empty) && (
-        <ul id={id} role="listbox" className="absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded-md border border-line bg-deep py-1">
-          {hits.map((h, k) => <li key={idOf(h)} id={`${id}-${k}`} role="option" aria-selected={k === i} onMouseDown={(e) => { e.preventDefault(); pick(h) }} onMouseEnter={() => setI(k)} className={`cursor-pointer px-3 py-2 ${k === i ? 'bg-raised' : ''}`}>{render(h)}</li>)}
+        <ul id={id} role="listbox" className="absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded-md border border-line bg-panel py-1">
+          {hits.map((h, k) => <li key={idOf(h)} id={`${id}-${k}`} role="option" aria-selected={k === i} onMouseDown={(e) => { e.preventDefault(); pick(h) }} onMouseEnter={() => setI(k)} className={`cursor-pointer px-3 py-2 ${k === i ? 'bg-tint' : ''}`}>{render(h)}</li>)}
           {empty && <li className="px-3 py-2 text-mist">No match. Check the spelling or try a nearby city.</li>}
         </ul>
       )}
@@ -79,7 +79,7 @@ export function Num({ label, value, min, max, onChange }: { label: string; value
     <div className="field"><span>{label}</span>
       <div className="flex items-center gap-1">
         <button type="button" className="btn btn-quiet px-0! w-11" aria-label={`Fewer: ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
-        <output className="num w-9 text-center text-lg text-ivory">{value}</output>
+        <output className="num w-9 text-center text-lg text-ink">{value}</output>
         <button type="button" className="btn btn-quiet px-0! w-11" aria-label={`More: ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
       </div>
     </div>

@@ -23,7 +23,7 @@ export function Weather({ lat, lng, place }: { lat: number; lng: number; place: 
 const PICK: [string, string[]][] = [['Culture and customs', ['Respect', 'Culture', 'Understand', 'Learn']], ['Food', ['Eat', 'Cuisine']], ['Shopping', ['Buy', 'Shopping']], ['Getting around', ['Get around', 'Transport', 'Transportation']], ['Staying safe', ['Stay safe', 'Safety', 'Stay healthy']], ['Language', ['Talk']]]
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, s.lastIndexOf('.', n) + 1 || n))
 
-export function Guide({ type, id, compact }: { type: 'country' | 'city'; id: string; compact?: boolean }) {
+export function Guide({ type, id, compact }: { type: 'country' | 'city' | 'destination'; id: string; compact?: boolean }) {
   const { data, error, loading, reload } = useApi(`/api/destination?type=${type}&id=${id}`)
   if (loading) return <Loading>Opening the guide</Loading>
   if (error) return <Notice error={error} retry={reload} />

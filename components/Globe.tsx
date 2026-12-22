@@ -198,7 +198,7 @@ export default function Globe({ markers, focus, selected, onCountry, onMarker, r
   const lit = selected ?? hover?.code
   const outline = useMemo(() => { const s = topo?.shapes.find((x) => x.ref.code === lit); return s ? lines(s.f.geometry, 1.003) : null }, [topo, lit])
 
-  if (!webgl) return <div className="grid h-full place-items-center p-8 text-center text-mist">This browser cannot draw the 3D globe. Search above still takes you to any destination.</div>
+  if (!webgl) return <div className="grid h-full place-items-center p-8 text-center text-white/80">This browser cannot draw the 3D globe. Search above still takes you to any destination.</div>
   return (
     <div className="absolute inset-0 overflow-hidden" style={{ cursor: hover ? 'pointer' : 'grab', touchAction: 'none' }}>
       <Canvas camera={{ position: toVec(18, 78, 2.9).toArray(), fov: 42, near: 0.01, far: 200 }} dpr={[1, 2]} gl={{ antialias: true }}>
@@ -216,13 +216,13 @@ export default function Globe({ markers, focus, selected, onCountry, onMarker, r
           <div key={m.id} ref={(e) => { if (e) els.current.set(m.id, e); else els.current.delete(m.id) }} className="absolute left-0 top-0" style={{ visibility: 'hidden', zIndex: mark === m.id ? 5 : 1 }}>
             <button className="pointer-events-auto absolute -left-3 -top-3 grid size-6 place-items-center rounded-full" aria-label={`${m.name}, ${m.detail}`}
               onMouseEnter={() => setMark(m.id)} onMouseLeave={() => setMark(null)} onFocus={() => setMark(m.id)} onBlur={() => setMark(null)} onClick={() => onMarker(m.id)}>
-              <span className="block size-2 rounded-full bg-ivory ring-2 ring-midnight/60 transition-transform" style={mark === m.id ? { transform: 'scale(1.7)', background: 'var(--color-sea)' } : undefined} />
+              <span className="block size-2 rounded-full bg-white ring-2 ring-black/50 transition-transform" style={mark === m.id ? { transform: 'scale(1.7)', background: '#3cc8c0' } : undefined} />
             </button>
             {mark === m.id && <div className="absolute bottom-4 left-0 w-56 -translate-x-1/2">{renderPreview(m)}</div>}
           </div>
         ))}
       </div>
-      {hover && !selected && !mark && <p className="pointer-events-none absolute inset-x-0 bottom-8 hidden text-center font-place text-2xl md:block">{hover.name}</p>}
+      {hover && !selected && !mark && <p className="pointer-events-none absolute inset-x-0 bottom-8 hidden text-center font-place text-2xl text-white md:block">{hover.name}</p>}
     </div>
   )
 }

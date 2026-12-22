@@ -60,7 +60,7 @@ const stopCities = (c: TripConfig): City[] => c.stops.map((s) => {
 
 /** Curated landmarks plus OpenStreetMap places for a city. A failing source is reported, not hidden. */
 async function poolFor(c: City, warnings: string[]): Promise<Place[]> {
-  const marks: Place[] = LANDMARKS.filter((l) => l.country === c.country && haversineKm(l, c) < 160)
+  const marks: Place[] = LANDMARKS.filter((l) => !l.viewOnly && l.country === c.country && haversineKm(l, c) < 160)
   const got = await Promise.allSettled([nearby(c, 'sight', 12000, 60), nearby(c, 'restaurant', 5000, 150)])
   if (got.some((g) => g.status === 'rejected')) warnings.push(`OpenStreetMap did not answer for ${c.name}, so suggestions there are limited to our landmark index.`)
   const osm = got.flatMap((g) => (g.status === 'fulfilled' ? g.value : []))
@@ -204,6 +204,7 @@ export async function act(userId: string, id: string, a: z.infer<typeof actionSc
       break
     }
     case 'addPlace': {
+      if (LANDMARKS.some((l) => l.id === a.place.id && l.viewOnly)) throw new AppError('view_only', `${a.place.name} is reached by a trek of several days, so Voyara cannot schedule it as a day visit.`)
       const near = stopCities(c).map((x) => ({ x, km: haversineKm(x, a.place) })).sort((p, q) => p.km - q.km)[0]
       if (near.km > 160) throw new AppError('too_far', `${a.place.name} is ${Math.round(near.km)} km from the nearest stop. Add a stop closer to it first.`)
       const pool = (r.places[near.x.id] ??= [])

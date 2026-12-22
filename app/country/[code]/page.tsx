@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import { Guide, Weather } from '@/components/Guide'
 import { SaveButton } from '@/components/ui'
 import Visa from '@/components/Visa'
+import { DESTINATIONS, isCity } from '@/lib/environments'
 import { citiesOf, COUNTRIES, country, findCity } from '@/lib/geo'
 import { LANDMARKS, VISA_LINKS } from '@/lib/landmarks'
 
@@ -13,11 +14,12 @@ export default async function Page({ params }: P) {
   if (!c) notFound()
   const cap = c.capital ? findCity(c.capital, c.code) : undefined
   const marks = LANDMARKS.filter((l) => l.country === c.code)
+  const scenes = DESTINATIONS.filter((d) => d.country === c.code)
   const facts = [['Capital', c.capital], ['Language', c.languages.join(', ')], ['Currency', c.currencies.map((x) => `${x.name} (${x.code})`).join(', ')], ['Region', c.subregion || c.region]].filter((f) => f[1])
   return (
     <div className="page">
       <h1>{c.name}</h1>
-      <div className="mt-6 flex flex-wrap gap-3"><Link className="btn" href={`/?c=${c.code}`}>See it on the globe</Link><SaveButton id={`country:${c.code}`} name={c.name} href={`/country/${c.code}`} /></div>
+      <div className="mt-6 flex flex-wrap gap-3">{scenes.map((d) => <Link key={d.slug} className="btn" href={`${isCity(d) ? `/city/${findCity(d.base, d.country)!.id}` : `/destination/${d.slug}`}?arrive=1`}>Enter {d.name} in 3D</Link>)}<Link className={scenes.length ? 'btn btn-quiet' : 'btn'} href={`/?c=${c.code}`}>See it on the globe</Link><SaveButton id={`country:${c.code}`} name={c.name} href={`/country/${c.code}`} /></div>
       <div className="mt-12 grid gap-14 lg:grid-cols-[1fr_20rem]">
         <div className="min-w-0 space-y-14">
           <Guide type="country" id={c.code} />

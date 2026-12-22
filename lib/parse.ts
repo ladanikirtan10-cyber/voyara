@@ -133,7 +133,7 @@ export function chooseStops(p: Found, wanted?: number): { city: City; nights: nu
   if (!cities.length && p.countries.length) {
     const n = Math.max(1, Math.min(4, Math.round((wanted ?? 7) / 3))), counts = new Map<number, { c: City; n: number }>()
     for (const code of p.countries) {
-      for (const l of LANDMARKS.filter((x) => x.country === code)) { const c = findCity(l.city, l.country); if (c) counts.set(c.id, { c, n: (counts.get(c.id)?.n ?? 0) + 1 }) }
+      for (const l of LANDMARKS.filter((x) => x.country === code && !x.viewOnly)) { const c = findCity(l.city, l.country); if (c) counts.set(c.id, { c, n: (counts.get(c.id)?.n ?? 0) + 1 }) }
       for (const c of citiesOf(code, 6)) if (!counts.has(c.id)) counts.set(c.id, { c, n: 0 })
     }
     const pick: City[] = []

@@ -24,7 +24,7 @@ export default function Chat({ tripId, onChange }: { tripId?: string; onChange?:
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-3" aria-live="polite">
         {!log.length && <div className="space-y-1"><p className="text-mist">{tripId ? 'Ask for any change to this trip.' : 'Ask about a destination, or describe a trip to start one: where, when, how long and who is coming.'}</p>{!first.data?.model && <p className="text-sm text-mist">This is the built-in companion. It handles trip requests and place questions, not open conversation.</p>}{tripId && IDEAS.map((i) => <button key={i} className="link block py-1" onClick={() => setText(i)}>{i}</button>)}</div>}
-        {log.map((m, i) => <div key={i} className={m.role === 'user' ? 'ml-10 rounded-md bg-raised px-4 py-2.5' : 'mr-4 whitespace-pre-line wrap-anywhere'}>{m.role === 'user' ? m.content : linked(m.content)}</div>)}
+        {log.map((m, i) => <div key={i} className={m.role === 'user' ? 'ml-10 rounded-md bg-tint px-4 py-2.5' : 'mr-4 whitespace-pre-line wrap-anywhere'}>{m.role === 'user' ? m.content : linked(m.content)}</div>)}
         {s.busy && <Loading>Working on your trip</Loading>}
         {s.error && <Notice error={s.error} />}
         <div ref={end} />

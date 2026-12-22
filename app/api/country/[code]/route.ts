@@ -1,6 +1,7 @@
 import { route } from '@/lib/api'
 import { AppError } from '@/lib/errors'
 import { citiesOf, country, findCity } from '@/lib/geo'
+import { DESTINATIONS, isCity } from '@/lib/environments'
 import { LANDMARKS } from '@/lib/landmarks'
 export const GET = route(async (_r, { code }) => {
   const c = country(code)
@@ -8,5 +9,6 @@ export const GET = route(async (_r, { code }) => {
   const marks = LANDMARKS.filter((l) => l.country === c.code)
   const base = [...new Set(marks.map((l) => l.city))].flatMap((n) => findCity(n, c.code) ?? [])
   const cities = [...base, ...citiesOf(c.code, 8).filter((x) => !base.some((b) => b.id === x.id))].slice(0, 8)
-  return { country: c, cities, landmarks: marks.map(({ slug, name, city }) => ({ slug, name, city })) }
+  const destinations = DESTINATIONS.filter((d) => d.country === c.code).map((d) => ({ slug: d.slug, name: d.name, view: d.view, tags: d.tags, lat: d.lat, lng: d.lng, href: isCity(d) ? `/city/${findCity(d.base, d.country)!.id}` : `/destination/${d.slug}` }))
+  return { country: c, cities, destinations, landmarks: marks.map(({ slug, name, city }) => ({ slug, name, city })) }
 })

@@ -27,5 +27,5 @@ export default function Photoreal({ apiKey, lat, lng, range, className }: { apiK
     }).catch(() => setError('Google 3D tiles did not load. The key may be missing the Map Tiles API or block this site.'))
     return () => { gone = true; viewer?.destroy() }
   }, [apiKey, lat, lng, range])
-  return <div className={`relative ${className ?? ''}`}><div ref={box} className="absolute inset-0" />{error && <p role="alert" className="absolute inset-0 grid place-items-center bg-deep p-8 text-center">{error}</p>}</div>
+  return <div className={`relative ${className ?? ''}`}><div ref={box} className="absolute inset-0" />{error && <p role="alert" className="absolute inset-0 grid place-items-center bg-panel p-8 text-center">{error}</p>}</div>
 }

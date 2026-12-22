@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import countriesRaw from 'world-countries'
 import { airports as airportsRaw } from '@nwpr/airport-codes'
+import { DESTINATIONS, isCity } from './environments'
 import { LANDMARKS } from './landmarks'
 import type { City, LatLng } from './types'
 
@@ -37,6 +38,8 @@ export const findCity = (name: string, code?: string) => {
   const q = norm(name)
   return exactCity(q, code) ?? allCities().find((c) => norm(c.name).startsWith(q) && (!code || c.country === code))
 }
+/** Biggest settlement within `km`, for judging how urban a spot is. */
+export const biggestNear = (at: LatLng, km = 12) => allCities().find((c) => Math.abs(c.lat - at.lat) < 0.2 && haversineKm(c, at) < km)
 /** Largest city with exactly this name. */
 export const exactCity = (name: string, code?: string) => {
   if (!cityByName) { cityByName = new Map(); for (const c of allCities()) { const k = norm(c.name), l = cityByName.get(k); if (l) l.push(c); else cityByName.set(k, [c]) } }
@@ -68,7 +71,7 @@ export function searchAirports(q: string, n = 8) {
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, n).map((x) => x[2])
 }
 
-export type SearchHit = LatLng & { type: 'country' | 'city' | 'landmark'; id: string; name: string; detail: string; href: string }
+export type SearchHit = LatLng & { type: 'country' | 'city' | 'landmark' | 'destination'; id: string; name: string; detail: string; href: string }
 export function search(q: string, n = 8, onlyCities = false): SearchHit[] {
   const s = norm(q)
   if (s.length < 2) return []
@@ -76,6 +79,7 @@ export function search(q: string, n = 8, onlyCities = false): SearchHit[] {
   const rank = (name: string) => { const m = norm(name); return m === s ? 0 : m.startsWith(s) ? 1 : m.split(/[\s-]+/).some((w) => w.startsWith(s)) ? 2 : 9 }
   if (!onlyCities) for (const c of COUNTRIES) { const r = rank(c.name); if (r < 9) out.push({ type: 'country', id: c.code, name: c.name, detail: c.subregion || c.region, href: `/country/${c.code}`, lat: c.lat, lng: c.lng, rank: r }) }
   if (!onlyCities) for (const l of LANDMARKS) { const r = rank(l.name); if (r < 9) out.push({ type: 'landmark', id: l.slug, name: l.name, detail: `${l.city}, ${country(l.country)?.name}`, href: `/explore/${l.slug}`, lat: l.lat, lng: l.lng, rank: r + 0.1 }) }
+  if (!onlyCities) for (const d of DESTINATIONS) if (!isCity(d) && country(d.country)?.name !== d.name) { const r = rank(d.name); if (r < 9) out.push({ type: 'destination', id: d.slug, name: d.name, detail: country(d.country)!.name, href: `/destination/${d.slug}`, lat: d.lat, lng: d.lng, rank: r }) }
   let hits = 0
   for (const c of allCities()) {
     const r = rank(c.name)
