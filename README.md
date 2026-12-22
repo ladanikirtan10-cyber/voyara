@@ -1,1 +1,42 @@
-# voyara
+# Voyara
+
+Fly over the real Earth, explore places in 3D, and build a trip whose prices are traced to their source.
+
+```bash
+npm install
+cp .env.example .env.local   # everything in it is optional
+npm run dev                  # http://localhost:3000
+npm test
+```
+
+With no `DATABASE_URL`, an embedded Postgres (PGlite) is stored in `.data/`. Set it to a real Postgres for deployment; serverless hosts such as Vercel need it because their disk is not kept.
+
+## No API key is required
+
+| Feature | With no key | With an optional key |
+|---|---|---|
+| Hotels | Real hotels from OpenStreetMap, each linking to its live rate on Booking.com; the rate you type in goes into the budget | `LITEAPI_KEY`: rates inside the app |
+| Flights | Airports, distance, estimated time in the air, links to Google Flights and Kayak; the fare you type in goes into the budget | `DUFFEL_ACCESS_TOKEN`: fares inside the app |
+| Companion | Built-in: understands trip requests and edits by rule (`lib/parse.ts`, `lib/companion.ts`), not open conversation | `OPENAI_API_KEY` + `OPENAI_MODEL`: a language model |
+| Walking routes | OSRM foot routing by FOSSGIS | `GOOGLE_ROUTES_API_KEY` |
+| Public transport | Link to Google Maps for each leg | `GOOGLE_ROUTES_API_KEY`: times inside the app |
+| 3D | Real terrain with OSM building heights | `GOOGLE_MAP_TILES_BROWSER_KEY`: photorealistic tiles |
+
+Amadeus closed its self-service APIs in July 2026, so it is not used. The Google tiles key reaches the browser by design: restrict it by referrer and to the Map Tiles API.
+
+Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Overpass, OSRM driving and walking, OpenFreeMap), Open-Meteo, Frankfurter, EOX Sentinel-2, AWS Terrain Tiles.
+
+## Rules the code enforces
+
+- Selected hotel and flight prices are read from our own record of the provider's reply, never from the browser or the model.
+- Sandbox quotes are labelled test data. Expired quotes drop to "estimate".
+- Hotel and flight prices are never served from cache.
+- Money is computed in `lib/budget.ts`. Unknown costs stay unknown and are listed next to the total.
+- Food, transport, insurance and SIM figures are planning assumptions (`ASSUMPTIONS` in the same file), shown as estimates and editable.
+
+## Before launch
+
+- The public OSRM, Overpass and Open-Meteo endpoints are not meant for commercial traffic. Host them or buy a plan, then set `OSRM_URL`, `OSRM_FOOT_URL` and `OVERPASS_URL`.
+- Set `CONTACT_URL`, or Wikimedia will rate-limit the server.
+- Add rate limiting at the edge for `/api/hotels`, `/api/flights` and `/api/assistant`, which spend money per call.
+- Password reset and email verification need an email provider and are not built.

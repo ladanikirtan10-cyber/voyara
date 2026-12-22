@@ -1,0 +1,276 @@
+import { CATEGORIES, type Category, isStay } from './budget'
+import { AppError } from './errors'
+import { city, country, haversineKm, norm } from './geo'
+import { LANDMARKS, VISA_LINKS } from './landmarks'
+import { chooseStops, findPlaces, mergeRequests, parseCurrency, parseDate, parseMoney, parsePace, parseRequest, parseStyle } from './parse'
+import { nearby } from './providers/osm'
+import { route } from './providers/routing'
+import { forecast } from './providers/weather'
+import { wikipedia, wikivoyage } from './providers/wiki'
+import { act, actionSchema, createTrip, getTrip, hotelSearch, hotelSearchSchema, type Trip } from './trips'
+import type { Place } from './types'
+import type { z } from 'zod'
+
+// The companion that needs no account anywhere. It matches requests to the same actions the buttons use, answers only
+// from trip data and live sources, and asks when a request is unclear.
+
+export type Turn = { userId: string; tripId?: string; changed: boolean; earlier: string[]; prefs: { currency?: string; style?: any; pace?: any; food?: any; interests?: string[]; homeCity?: string } }
+
+const cash = (n: number, c: string) => new Intl.NumberFormat(c === 'INR' ? 'en-IN' : 'en', { style: 'currency', currency: c, maximumFractionDigits: 0 }).format(n)
+const when = (d: string) => new Intl.DateTimeFormat('en', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(d + 'T00:00:00Z'))
+const list = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a.at(-1)}`)
+const bullets = (a: string[]) => a.map((x) => `• ${x}`).join('\n')
+const s = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
+const cut = (t: string, n: number) => { if (t.length <= n) return t; const x = t.slice(0, n), i = x.lastIndexOf('. '); return i > n / 3 ? x.slice(0, i + 1) : x.replace(/\s+\S*$/, '') + '…' }
+
+export function money(t: Trip) {
+  const b = t.budget
+  const left = b.missing.length ? ` That leaves out costs not known yet: ${list(b.missing.map((x) => (/^Hotel in |^[A-Z]{2}/.test(x) ? x : x[0].toLowerCase() + x.slice(1))))}.` : ''
+  return `The total so far is ${cash(b.total, b.currency)}${b.remaining == null ? '' : b.remaining < 0 ? `, ${cash(-b.remaining, b.currency)} over your ${cash(b.cap!, b.currency)} budget` : `, with ${cash(b.remaining, b.currency)} of your ${cash(b.cap!, b.currency)} budget left`}.${left}`
+}
+const trims = (t: Trip) => t.savings.filter((x) => x.action?.type === 'allowance')
+const savingsText = (t: Trip) => (t.savings.length ? `Ways to spend less:\n${bullets(t.savings.slice(0, 4).map((x) => `${x.label}: saves ${cash(x.saves, t.budget.currency)}. ${x.how}.`))}${trims(t).length ? '\nSay “apply savings” and I will trim those allowances.' : ''}` : 'I have no further savings to suggest from what is priced so far.')
+
+const HELP_TRIP = `I can change this trip directly. Try:\n${bullets(['Add another day in Kyoto', 'Make day 2 less hectic', 'Remove a place, or add one by name', 'Find a better hotel, or a cheaper one', 'Keep the total below ₹2 lakh', 'Restaurants near day 3', 'Set shopping to $300', 'How far is it from one place to another'])}`
+const HELP_NEW = 'Tell me where you want to go, when, for how long and who is coming. For example: “10 days in Vietnam from 12 March, 2 adults and 2 children, budget ₹3 lakh, history and shopping.” You can also ask about a place: “Tell me about Kyoto.”'
+
+const isQuestion = (t: string) => /^\s*(tell me|what|where|when|which|how|is|are|do|does|can|should|weather|visa)\b/i.test(t) || /\b(tell me about|weather|visa|best (time|season)|is it safe)\b/i.test(t)
+
+async function answer(text: string, t?: Trip): Promise<string | undefined> {
+  const f = findPlaces(text), stop = t && t.stops[0]
+  const c = f.cities[0]?.city ?? (!f.countries.length && !f.landmarks.length && stop ? city(stop.cityId) : undefined)
+  const code = f.countries[0] ?? f.landmarks[0]?.country ?? c?.country
+  const name = f.landmarks[0]?.wiki ?? c?.name ?? (code && country(code)?.name)
+  if (!code || !name) return
+  if (/\bvisa|passport|entry (rule|requirement)/i.test(text)) {
+    const k = country(code)!
+    return `Entry rules for ${k.name} depend on your passport and change often, so I do not state them. Check ${VISA_LINKS[code] ? `the official site: ${VISA_LINKS[code]}` : `${k.name}'s government site, which the ${k.name} page here helps you find`}.`
+  }
+  if (/\b(weather|rain|temperature|forecast)\b/i.test(text)) {
+    const at = c ?? f.landmarks[0] ?? country(code)!
+    const { value: w } = await forecast(at)
+    return `In ${c?.name ?? country(code)!.name} it is ${Math.round(w.now.temp)}°C now. Next days:\n${bullets(w.days.slice(0, 5).map((d) => `${when(d.date)}: ${Math.round(d.min)} to ${Math.round(d.max)}°C${d.rain == null ? '' : `, ${d.rain}% chance of rain`}`))}\nFrom Open-Meteo. A forecast only reaches a week ahead; the place's page shows its usual seasons.`
+  }
+  const topic: [RegExp, RegExp, string][] = [[/\b(eat|food|cuisine|dish|restaurant)/i, /^eat/i, 'food'], [/\b(shop|buy|market)/i, /^buy/i, 'shopping'], [/\b(safe|safety|danger|scam)/i, /safe|healthy/i, 'staying safe'], [/\b(get around|transport|metro|train|taxi)/i, /^get around/i, 'getting around'], [/\b(drink|nightlife|bar)\b/i, /^drink/i, 'nightlife'], [/\b(do|see|visit|attraction)/i, /^(see|do)$/i, 'what to see'], [/\bhistor/i, /^history/i, 'history']]
+  const want = topic.find(([re]) => re.test(text))
+  if (!f.cities.length && !f.countries.length && !f.landmarks.length && !want) return
+  const [v, w] = await Promise.allSettled([want ? wikivoyage(name) : Promise.resolve(null), wikipedia(name)])
+  const voyage = v.status === 'fulfilled' ? v.value : null, wiki = w.status === 'fulfilled' ? w.value : null
+  if (want) for (const a of [voyage, wiki]) {
+    const hit = a && Object.entries(a.sections).find(([k, x]) => want[1].test(k) && x.length > 40)
+    if (hit) return `${a.title}, ${want[2]}:\n${cut(hit[1], 900)}\n\nFrom ${a.source}: ${a.url}`
+  }
+  if (wiki) return `${want ? `I found no section on ${want[2]}. Here is the overview.\n` : ''}${cut(wiki.intro, 800)}\n\nFrom ${wiki.source}: ${wiki.url}`
+  return `Wikipedia did not answer about ${name.replaceAll('_', ' ')} just now. Try again in a minute.`
+}
+
+async function startTrip(text: string, c: Turn): Promise<string> {
+  const today = new Date().toISOString().slice(0, 10)
+  const since = c.earlier.findLastIndex((x) => /\b(start over|new trip|forget (it|that))\b/i.test(x))
+  const r = mergeRequests([...c.earlier.slice(Math.max(0, since)).filter((x) => !isQuestion(x) || parseRequest(x, today).nights), text].map((x) => parseRequest(x, today)))
+  const stops = chooseStops(r.places, r.nights)
+  if (!stops.length && !r.nights && !r.date) return HELP_NEW
+  const fixed = r.places.cities.length > 0 && r.places.cities.every((x) => x.nights)
+  const adults = r.adults
+  const ask = [
+    !stops.length && 'where you want to go', !r.nights && !fixed && 'how many days', !r.date && 'the date you arrive',
+    !adults && (r.family ? 'how many adults and children are in the family' : 'how many adults and children are travelling'),
+  ].filter(Boolean) as string[]
+  if (ask.length) return `${stops.length ? `${list(stops.map((x) => `${x.city.name} (${country(x.city.country)?.name})`))}, good. ` : ''}Tell me ${list(ask)}, and I will build it.`
+  const children = Math.min(6, r.children ?? 0), ages = Array.from({ length: children }, (_, i) => r.ages?.[i] ?? 8)
+  const currency = r.money?.currency ?? c.prefs.currency ?? 'USD', party = Math.min(9, adults!)
+  const wanted = r.places.landmarks.map((l) => l.id)
+  const { id, warnings } = await createTrip(c.userId, {
+    startDate: r.date!.date, stops: stops.map((x) => ({ cityId: x.city.id, nights: x.nights })), adults: party, childrenAges: ages, rooms: Math.min(5, Math.ceil((party + children) / 3), party), currency, budget: r.money?.amount,
+    style: r.style ?? c.prefs.style ?? 'premium', pace: r.pace ?? c.prefs.pace ?? 'balanced', food: r.food ?? c.prefs.food ?? 'any', transport: r.transport ?? 'public',
+    interests: r.interests.length ? r.interests : c.prefs.interests ?? ['history', 'scenic'], originCity: r.places.origin?.name ?? c.prefs.homeCity, include: wanted,
+  })
+  c.tripId = id; c.changed = true
+  const t = await getTrip(c.userId, id)
+  const assumed = [
+    r.date!.assumed && `arrival on ${when(r.date!.date)}, since you gave only a month`,
+    children > 0 && (r.ages?.length ?? 0) < children && 'age 8 for each child whose age you did not give',
+    !r.places.cities.length && r.places.countries.length > 0 && 'the choice of cities',
+  ].filter(Boolean) as string[]
+  return `Your trip is ready: ${list(t.stops.map((x) => `${s(x.nights, 'night')} in ${x.name}`))}, ${country(t.stops[0].country)?.name}, from ${when(r.date!.date)}.${assumed.length ? ` I assumed ${list(assumed)}; tell me if that is wrong.` : ''}\n\n${money(t)}${warnings.length ? `\n\n${warnings.join(' ')}` : ''}`
+}
+
+const daysOf = (t: Trip, text: string) => {
+  const m = text.match(/\bday (\d+)\b/i) ?? text.match(/\b(\d+)(?:st|nd|rd|th) day\b/i)
+  if (m) return +m[1] - 1
+  if (/\b(first) day\b/i.test(text)) return 0
+  if (/\b(last) day\b/i.test(text)) return t.days.length - 1
+  const rel = /\btomorrow\b/i.test(text) ? 1 : /\btoday\b/i.test(text) ? 0 : undefined
+  if (rel != null) { const d = new Date(Date.now() + rel * 864e5).toISOString().slice(0, 10), i = t.days.findIndex((x) => x.date === d); return i < 0 ? undefined : i }
+  const date = parseDate(text, t.days[0].date)?.date
+  const i = date ? t.days.findIndex((x) => x.date === date) : -1
+  return i < 0 ? undefined : i
+}
+const showDay = (t: Trip, i: number) => { const d = t.days[i]; return `Day ${i + 1}, ${when(d.date)}, ${d.cityName}:\n${bullets(d.activities.map((a) => `${a.start} ${a.title}`))}` }
+
+/** The place a message names: its full name first, then an unambiguous distinctive part of it. */
+export function mentioned<T extends { name: string }>(text: string, pool: T[]): T | undefined {
+  const q = ` ${norm(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `, key = (p: T) => norm(p.name).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const full = pool.filter((p) => key(p).length > 2 && q.includes(` ${key(p)} `)).sort((a, b) => b.name.length - a.name.length)[0]
+  if (full) return full
+  const rest = q.trim().replace(/^(please |can you |could you |i want to |lets )*/, '').replace(/\b(add|remove|delete|drop|skip|cancel|include|visit|see|replace|swap|use|choose|book|pick|select|stay at|with|the|my|a|an|to|from|in|on|at|for|trip|itinerary|day \d+|hotel|please|also|this|that|me|i|and)\b/g, ' ').replace(/\s+/g, ' ').trim()
+  if (rest.length < 4) return
+  const part = pool.filter((p) => ` ${key(p)} `.includes(` ${rest} `) || ` ${key(p)}`.includes(` ${rest}`))
+  return part.length === 1 || (part.length && new Set(part.map(key)).size === 1) ? part[0] : undefined
+}
+
+export async function respond(text: string, c: Turn): Promise<string> {
+  if (!c.tripId) {
+    if (/^\s*(hi|hello|hey|help|what can you do)\b[^a-z]*$/i.test(text) || /what can you do/i.test(text)) return HELP_NEW
+    const r = parseRequest(text, new Date().toISOString().slice(0, 10))
+    if (isQuestion(text) && !r.nights && !r.date && !/\b(plan|trip to|travel to|go to)\b/i.test(text)) return (await answer(text)) ?? HELP_NEW
+    return startTrip(text, c)
+  }
+  const id = c.tripId, t = await getTrip(c.userId, id)
+  const change = async (a: z.infer<typeof actionSchema>) => { const x = await act(c.userId, id, a); c.changed = true; return x }
+  const has = (re: RegExp) => re.test(text)
+  const adding = has(/\b(add|include|extra|another|extend|longer|more|visit|insert)\b/i), removing = has(/\b(remove|delete|drop|skip|cancel|take out|shorten|shorter|fewer|cut|don'?t want)\b/i), swapping = has(/\b(replace|swap|change|different|instead of|alternative)\b/i)
+  const cheaper = has(/\b(cheap(er|est)?|less expensive|save money|savings?|cut costs?|lower (the )?(cost|price)|spend less|affordable)\b/i)
+  const placed = t.days.flatMap((d) => d.activities.flatMap((a) => (a.place ? [a.place] : [])))
+  const stopNamed = () => { const f = findPlaces(text).cities.map((x) => x.city.id); const i = t.stops.findIndex((x) => f.includes(x.cityId) || norm(text).includes(norm(x.name))); return i < 0 ? undefined : i }
+  const day = daysOf(t, text), named = stopNamed()
+  const stopOfDay = (i: number) => Math.max(0, t.stops.findLastIndex((x) => x.checkin <= t.days[i].date))
+  const stop = named ?? (day != null && t.days[day] ? stopOfDay(day) : t.stops.length === 1 ? 0 : undefined)
+  if (day != null && !t.days[day]) return `This trip has ${s(t.days.length, 'day')}, so there is no day ${day + 1}.`
+
+  if (has(/^\s*(hi|hello|hey|help|thanks?|thank you)\b[^a-z]*$/i) || has(/what can you do/i)) return HELP_TRIP
+  if (has(/\bapply\b.*\bsaving|\bapply (them|those|it|all)\b/i)) {
+    const todo = trims(t)
+    if (!todo.length) return savingsText(t)
+    let now = t
+    const did: string[] = []
+    for (const x of todo) {
+      if (now.budget.remaining != null && now.budget.remaining >= 0 && did.length) break
+      if (x.action?.type === 'allowance') { now = await change({ type: 'setAllowance', category: x.action.category, amount: x.action.amount }); did.push(x.label.toLowerCase()) }
+    }
+    return `Done: ${list(did)}. The itinerary itself is unchanged.\n\n${money(now)}${(now.budget.remaining ?? 0) < 0 ? '\n\nIt is still over. A shorter stay or a cheaper hotel would make the biggest difference.' : ''}`
+  }
+
+  // Allowances: "set shopping to 500"
+  const CATS: [RegExp, Category][] = [[/\b(international )?flights?\b/i, 'international_flights'], [/\bfood|meals|dining\b/i, 'food'], [/\bvisas?\b/i, 'visa'], [/\binsurance\b/i, 'insurance'], [/\be?sim\b/i, 'sim'], [/\bshopping\b/i, 'shopping'], [/\b(tickets?|attractions?|entry fees?)\b/i, 'attractions'], [/\bactivities|experiences\b/i, 'activities'], [/\b(local )?transport(ation)?\b/i, 'local_transport'], [/\bmisc\w*\b/i, 'misc'], [/\bhotels?\b/i, 'hotels']]
+  const cash1 = parseMoney(text), cat = CATS.find(([re]) => re.test(text))?.[1]
+  const budgetWords = has(/\b(budget|total|expenditure|spend(ing)?|overall|trip cost)\b/i) || (has(/\b(below|under|within|max(imum)?|no more than|at most)\b/i) && !cat)
+  if (cash1 && cat && !has(/\b(total|overall|whole trip)\b/i) && has(/\b(set|allow|put|budget|spend|for|is|cost|costs|add)\b/i) && cat !== 'hotels') {
+    if (cash1.currency && cash1.currency !== t.config.currency) return `This trip is priced in ${t.config.currency}. Give the amount in ${t.config.currency}, or say “show it in ${cash1.currency}” first.`
+    return `${CATEGORIES[cat]} is now ${cash(cash1.amount, t.config.currency)} for everyone.\n\n${money(await change({ type: 'setAllowance', category: cat, amount: cash1.amount }))}`
+  }
+  if (cash1 && budgetWords) {
+    const x = await change({ type: 'update', patch: { budget: cash1.amount, ...(cash1.currency && cash1.currency !== t.config.currency && { currency: cash1.currency }) } })
+    return `Your limit is now ${cash(cash1.amount, x.config.currency)}. ${money(x)}${(x.budget.remaining ?? 0) < 0 ? `\n\n${savingsText(x)}` : ''}`
+  }
+  const cur = parseCurrency(text)
+  if (cur && !cash1 && has(/\b(in|to|currency|show|convert|switch)\b/i)) return cur === t.config.currency ? `It is already shown in ${cur}.` : money(await change({ type: 'update', patch: { currency: cur } }))
+
+  // Hotels
+  if (has(/\b(hotels?|stay at|accommodation|resort|hostel)\b/i) || has(/^\s*(use|choose|pick|book|select)\b/i)) {
+    const order = stop != null ? [stop] : t.stops.map((_, i) => i)
+    if (removing && !swapping) { if (stop == null) return `Which stop: ${list(t.stops.map((x) => x.name))}?`; await change({ type: 'clearHotel', stop }); return `Hotel removed for ${t.stops[stop].name}.` }
+    const search = (i: number) => hotelSearch(c.userId, hotelSearchSchema.parse({ cityId: t.stops[i].cityId, checkin: t.stops[i].checkin, checkout: t.stops[i].checkout, adults: t.config.adults, childrenAges: t.config.childrenAges, rooms: t.config.rooms, currency: t.config.currency, tripId: id, key: String(i) }))
+    if (has(/\b(use|choose|pick|book|select|stay at)\b/i)) for (const i of order) {
+      const r = await search(i)
+      const hit = r.priced ? mentioned(text, r.offers) : mentioned(text, r.places)
+      if (!hit) continue
+      const x = 'offerId' in hit ? await change({ type: 'selectHotel', stop: i, offerId: hit.offerId }) : await change({ type: 'chooseStay', stop: i, place: { ...hit, website: undefined } as any, perNight: null })
+      return `${hit.name} is now your hotel in ${t.stops[i].name}. ${'offerId' in hit ? money(x) : 'This does not book it. Open Hotels to see its live rate on a booking site, then enter that rate so the budget counts it.'}`
+    }
+    if (stop == null && t.stops.length > 1) return `Which stop do you want hotels for: ${list(t.stops.map((x) => x.name))}?`
+    const i = stop ?? 0, r = await search(i), at = t.stops[i], now = t.selections.hotels?.[i]
+    if (r.priced) {
+      const best = [...r.offers].filter((o) => !now || isStay(now) || (cheaper ? o.total < now.total : (o.rating ?? 0) >= (now.rating ?? 0) && o.offerId !== now.offerId)).sort((a, b) => (cheaper ? a.total - b.total : (b.rating ?? 0) - (a.rating ?? 0) || a.total - b.total)).slice(0, 5)
+      return best.length ? `${cheaper ? 'Cheapest' : 'Best rated'} in ${at.name} for your dates${best[0].status === 'test_quote' ? ' (test data, not real prices)' : ''}:\n${bullets(best.map((o) => `${o.name}: ${cash(o.total, o.currency)} total${o.rating ? `, rated ${o.rating}` : ''}`))}\nSay “use” and the name to choose one.` : 'I found nothing that beats your current hotel for these dates.'
+    }
+    const floor = cheaper ? 0 : now?.stars ? now.stars + (has(/\bbetter|upgrade|nicer\b/i) ? 1 : 0) : { budget: 0, premium: 4, luxury: 5 }[parseStyle(text) ?? t.config.style]
+    const near = r.places.filter((p) => p.id !== (now && isStay(now) ? now.placeId : '')), rated = near.filter((p) => p.stars && p.stars >= floor && (!cheaper || p.stars <= (now?.stars ? now.stars - 1 : 3))).sort((a, b) => (cheaper ? a.stars! - b.stars! : b.stars! - a.stars!))
+    const show = (rated.length ? rated : near).slice(0, 5)
+    if (r.mapDown) return `OpenStreetMap is not answering right now, so I cannot list hotels. Live prices for your dates in ${at.name}: ${r.cityUrl}`
+    if (!show.length) return `OpenStreetMap lists no hotels near ${at.name}.`
+    return `${rated.length ? `Hotels in ${at.name}${cheaper ? ' with fewer stars, which usually cost less' : ''}` : `No hotel in ${at.name} has a matching star rating on the map, so here are some central ones`}:\n${bullets(show.map((p) => `${p.name}${p.stars ? `, ${s(p.stars, 'star')}` : ''}`))}\nSay “use” and the name to choose one. I cannot see room rates; the Hotels page links each one to its live price for your dates.`
+  }
+
+  if (has(/\b(restaurants?|where (to|can (we|i)) eat|dinner|lunch|cafe)\b/i) && !removing && !swapping) {
+    const d = day != null ? t.days[day] : undefined, at = d?.activities.findLast((a) => a.type === 'sight')?.place ?? t.stops[stop ?? 0]
+    const all = await nearby(at, 'restaurant', 2500, 80), food = t.config.food
+    const fit = food && food !== 'any' ? all.filter((p) => p.diet?.includes(food) || p.cuisine?.includes(food)) : all
+    if (!fit.length) return `No ${food && food !== 'any' ? `${food} ` : ''}restaurant is mapped near ${at.name}.`
+    return `Close to ${at.name}${food && food !== 'any' ? `, tagged ${food}` : ''}:\n${bullets(fit.slice(0, 6).map((p) => `${p.name}${p.cuisine ? `, ${p.cuisine.split(',')[0]}` : ''}${p.openingHours ? `. Hours: ${p.openingHours}` : ''}`))}\nFrom OpenStreetMap, nearest first. Say “add” and a name to put it on the trip.`
+  }
+
+  if (has(/\b(how far|distance|how (do|can) (i|we) get|how long (does it take|to get)|route)\b/i)) {
+    const pool: { name: string; lat: number; lng: number }[] = [...placed, ...LANDMARKS.filter((l) => t.stops.some((x) => haversineKm(l, x) < 160)), ...t.stops]
+    const q = norm(text), two = [...new Map(pool.filter((p) => q.includes(norm(p.name))).map((p) => [norm(p.name), p])).values()].sort((a, b) => q.indexOf(norm(a.name)) - q.indexOf(norm(b.name)))
+    if (two.length < 2) return 'Name both places as they appear on your trip, for example “How far is it from Tokyo Tower to Shibuya Crossing?”'
+    const mode = has(/\b(walk|on foot)\b/i) ? 'walk' : 'drive', r = await route(two.slice(0, 2), mode)
+    return `${two[0].name} to ${two[1].name}: ${r.km.toFixed(1)} km, about ${Math.round(r.minutes)} minutes ${mode === 'walk' ? 'on foot' : 'by car'}. ${r.source}.`
+  }
+
+  // Days
+  if (has(/\b(days?|nights?|longer|shorter|extend|shorten)\b/i) && (adding || removing) && day == null && !parsePace(text)) {
+    if (stop == null) return `In which city: ${list(t.stops.map((x) => x.name))}?`
+    const m = text.match(/\b(\d+)\s*(?:more |extra |fewer )?(?:days?|nights?)\b/i), n = (m ? +m[1] : 1) * (removing ? -1 : 1), at = t.stops[stop], had = t.selections.hotels?.[stop]
+    if (Math.abs(n) > 10) return 'I can change a stay by up to 10 days at a time.'
+    const x = await change({ type: 'addDays', cityId: at.cityId, days: n }), h = x.selections.hotels?.[stop]
+    return `${removing ? 'Removed' : 'Added'} ${s(Math.abs(n), 'day')} in ${at.name}, now ${s(x.stops[stop].nights, 'night')}. The trip ends on ${when(x.days.at(-1)!.date)}.${had && !h ? ' The hotel quote was for the old dates, so choose a hotel again.' : had && h && isStay(h) && !isStay(had) ? '' : ''}\n\n${money(x)}`
+  }
+  const pace = parsePace(text)
+  if (pace && !cheaper) {
+    if (day != null) { const x = await change({ type: 'setDayPace', day, pace }); return `Day ${day + 1} is now ${pace}.\n${showDay(x, day)}` }
+    if (has(/\b(trip|everything|overall|whole|all days|every day|itinerary|pace)\b/i)) { await change({ type: 'update', patch: { pace, dayPace: {} } }); return `The whole trip now runs at a ${pace} pace.` }
+    return `Which day? Say, for example, “make day 2 ${pace === 'relaxed' ? 'less hectic' : 'busier'}”, or “the whole trip”.`
+  }
+  if (has(/\b(start|arrive|arrival|move|shift|leave|begin)\b/i) && !has(/\bday \d/i)) {
+    const d = parseDate(text, new Date().toISOString().slice(0, 10))
+    if (d && !d.assumed) { await change({ type: 'update', patch: { startDate: d.date } }); return `The trip now starts on ${when(d.date)}. Hotel and flight choices were for the old dates, so I cleared them.` }
+  }
+
+  // Places
+  if (removing || swapping) {
+    const p = mentioned(text, placed)
+    if (p) {
+      const x = await change({ type: 'removePlace', placeId: p.id }), i = t.days.findIndex((d) => d.activities.some((a) => a.place?.id === p.id))
+      const before = new Set(placed.map((y) => y.id)), fresh = x.days.flatMap((d) => d.activities).filter((a) => a.place && !before.has(a.place.id)).map((a) => a.place!.name)
+      return `${p.name} is off the trip.${fresh.length ? ` ${list(fresh.slice(0, 3))} now ${fresh.length > 1 ? 'fill' : 'fills'} the time.` : swapping ? ' I have nothing else mapped nearby that fits, so that time is free.' : ''}\n${showDay(x, i)}`
+    }
+    if (day != null || has(/\b(attraction|place|sight|activity|this|that|it)\b/i)) { const here = placed.filter((x) => x.kind === 'sight').map((x) => x.name); return here.length ? `Which one: ${list([...new Set(here)].slice(0, 12))}?` : 'There are no attractions on this trip to remove.' }
+  }
+  if (adding || has(/\b(want to (see|visit)|put)\b/i)) {
+    const near = (p: { lat: number; lng: number }) => t.stops.some((x) => haversineKm(p, x) <= 160)
+    let p: Place | undefined = findPlaces(text).landmarks[0] ?? mentioned(text, LANDMARKS.filter(near))
+    if (!p) for (const x of stop != null ? [t.stops[stop]] : t.stops) {
+      const got = (await Promise.allSettled([nearby(x, 'sight', 12000, 200), nearby(x, 'restaurant', 5000, 150)])).flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+      if ((p = mentioned(text, got))) break
+    }
+    if (p) {
+      if (placed.some((x) => x.id === p!.id)) return `${p.name} is already on the trip.`
+      const { id: pid, name, kind, lat, lng, category, openingHours, fee, website, cuisine, diet, visitMinutes, source } = p
+      const x = await change({ type: 'addPlace', place: { id: pid, name, kind, lat, lng, category, openingHours, fee, website, cuisine, diet, visitMinutes, source } }), i = x.days.findIndex((d) => d.activities.some((a) => a.place?.id === pid))
+      return i < 0 ? `${name} is saved, but no day has room for it. Add a day or remove something.` : `${name} is on day ${i + 1}.\n${showDay(x, i)}`
+    }
+    const other = findPlaces(text).cities.find((x) => !t.stops.some((y) => y.cityId === x.city.id))
+    if (other) {
+      const n = other.nights ?? 2
+      const x = await change({ type: 'update', patch: { stops: [...t.config.stops, { cityId: other.city.id, nights: n }] } })
+      return `Added ${s(n, 'night')} in ${other.city.name} (${country(other.city.country)?.name}) at the end of the trip. Hotel and flight choices were for the old route, so I cleared them.\n\n${money(x)}`
+    }
+    return `I could not find that place in OpenStreetMap or the landmark list near your stops. Check the spelling, or pick it on the map from ${list(t.stops.map((x) => x.name))}'s page.`
+  }
+
+  const style = parseStyle(text)
+  if (cheaper) return savingsText(t)
+  if (style && has(/\b(make|switch|change|go|want|prefer)\b/i)) return `The trip is now planned at a ${style} level. ${money(await change({ type: 'update', patch: { style } }))}`
+  if (has(/\b(flights?|fly)\b/i)) return 'Open Flights from this trip: it fills in your dates and party and links to live fares. Enter the fare you find there, and the budget counts it.'
+  if (has(/\b(cost|budget|total|how much|spend|expens)/i)) return money(t)
+  if (day != null) return showDay(t, day)
+  if (has(/\b(itinerary|plan|schedule|summary|overview)\b/i) && !has(/tell me about/i)) return t.days.map((d) => `Day ${d.index + 1}, ${d.cityName}: ${list(d.activities.filter((a) => a.type === 'sight').map((a) => a.title)) || 'travel and rest'}`).join('\n')
+  if (has(/\b(attractions?|sights?|things to do|what to (see|do)|suggest|recommend)\b/i)) {
+    const at = t.stops[stop ?? 0], got = await nearby(at, 'sight', 8000, 40), on = new Set(placed.map((x) => x.id)), like = got.filter((p) => !on.has(p.id)).sort((a, b) => +t.config.interests.includes(b.category ?? '') - +t.config.interests.includes(a.category ?? ''))
+    return like.length ? `Not on your trip yet, in ${at.name}:\n${bullets(like.slice(0, 7).map((p) => `${p.name}, ${p.category}`))}\nSay “add” and a name to include one.` : `Nothing else is mapped near ${at.name}.`
+  }
+  return (await answer(text, t)) ?? `I did not follow that. ${HELP_TRIP}`
+}
+
+export const friendly = (e: unknown) => { if (e instanceof AppError) return e.message; throw e }

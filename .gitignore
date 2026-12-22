@@ -1,0 +1,9 @@
+node_modules
+.next
+.data
+.env
+.env.local
+public/cesium
+next-env.d.ts
+*.tsbuildinfo
+public/maplibre
