@@ -11,6 +11,8 @@ npm test
 
 With no `DATABASE_URL`, an embedded Postgres (PGlite) is stored in `.data/`. Set it to a real Postgres for deployment; serverless hosts such as Vercel need it because their disk is not kept.
 
+On Vercel, add a Postgres database to the project (Storage tab, for example Neon) so that `DATABASE_URL` is set, then redeploy. Tables are created on first use. Until then the globe, places and search work, and trips and accounts say that no database is connected.
+
 ## No API key is required
 
 | Feature | With no key | With an optional key |

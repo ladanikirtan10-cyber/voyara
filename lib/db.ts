@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs'
+import { AppError } from './errors'
 
 type Q = <T = any>(sql: string, params?: unknown[]) => Promise<T[]>
 
@@ -57,11 +58,17 @@ CREATE TABLE IF NOT EXISTS provider_cache (
   key text PRIMARY KEY, value jsonb NOT NULL, fetched_at timestamptz NOT NULL, expires_at timestamptz NOT NULL);
 `
 
+/** False on hosts without a lasting disk (Vercel) until a Postgres database is connected. */
+export const hasDatabase = () => !!process.env.DATABASE_URL || !process.env.VERCEL
+
 async function connect(): Promise<Q> {
+  if (!hasDatabase()) throw new AppError('no_database', 'Trips and accounts are not available yet: this site has no database connected.', 503)
   if (process.env.DATABASE_URL) {
     const { default: pg } = await import('pg')
-    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-    await pool.query(SCHEMA)
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 5 })
+    pool.on('error', (e) => console.error('idle database connection lost', e.message))
+    // One implicit transaction; the lock stops servers that start together from creating the same table twice.
+    try { await pool.query(`SELECT pg_advisory_xact_lock(836721);${SCHEMA}`) } catch (e) { await pool.end(); throw e }
     return async (sql, params) => (await pool.query(sql, params as any[])).rows
   }
   const { PGlite } = await import('@electric-sql/pglite')
@@ -73,4 +80,5 @@ async function connect(): Promise<Q> {
 }
 
 const g = globalThis as unknown as { __db?: Promise<Q> }
-export const query: Q = async (sql, params) => (await (g.__db ??= connect()))(sql, params)
+const db = () => (g.__db ??= connect().catch((e) => { g.__db = undefined; throw e })) // retry after a failed start
+export const query: Q = async (sql, params) => (await db())(sql, params)
