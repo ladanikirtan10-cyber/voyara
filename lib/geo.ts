@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import reachRaw from './airport-reach.json'
 import countriesRaw from 'world-countries'
 import { airports as airportsRaw } from '@nwpr/airport-codes'
 import { DESTINATIONS, isCity } from './environments'
@@ -62,19 +63,23 @@ export const citiesWithin = (at: LatLng, km: number, n = 12) => allCities().filt
 export const nearestCity = (at: LatLng) => { let best: City | undefined, d = Infinity; for (const c of allCities()) { const k = haversineKm(c, at); if (k < d) { d = k; best = c } } return best && { city: best, km: d } }
 
 export type Airport = LatLng & { iata: string; name: string; city: string; country: string; tz?: string }
+// The same airports under the codes they use now.
+const RENAMED: Record<string, [string, string]> = { SXF: ['BER', 'Berlin Brandenburg Airport'], TSE: ['NQZ', 'Nursultan Nazarbayev International Airport'] }
 const AIRPORTS: Airport[] = (airportsRaw as any[])
   .filter((a) => /^[A-Z]{3}$/.test(a.iata ?? ''))
-  .map((a) => ({ iata: a.iata, name: a.name, city: a.city, country: a.country, lat: a.latitude, lng: a.longitude, tz: a.tz && a.tz !== '\\N' ? a.tz : undefined }))
+  .map((a) => ({ iata: RENAMED[a.iata]?.[0] ?? a.iata, name: RENAMED[a.iata]?.[1] ?? a.name, city: a.city, country: a.country, lat: a.latitude, lng: a.longitude, tz: a.tz && a.tz !== '\\N' ? a.tz : undefined }))
 
-// Named "International" for history rather than for flights abroad; and hubs whose names leave the word out.
-const LOCAL = new Set(['ITM', 'LGA', 'DCA', 'MDW', 'DAL', 'GMP', 'CGH', 'LBG', 'BMA'])
-const HUBS = new Set(['LHR', 'LGW', 'STN', 'MAN', 'EDI', 'DUB', 'CDG', 'ORY', 'NCE', 'LYS', 'MRS', 'TLS', 'AMS', 'BRU', 'FRA', 'MUC', 'BER', 'DUS', 'HAM', 'STR', 'CGN', 'ZRH', 'GVA', 'VIE', 'SZG', 'MAD', 'BCN', 'PMI', 'AGP', 'LIS', 'OPO', 'FCO', 'MXP', 'VCE', 'NAP', 'CPH', 'ARN', 'OSL', 'BGO', 'HEL', 'KEF', 'PRG', 'WAW', 'KRK', 'BUD', 'ATH', 'IST', 'HND', 'NRT', 'SIN', 'SYD', 'MEL', 'BNE', 'PER', 'AKL', 'GOI', 'FAE', 'VCE'])
+// How many countries each airport had scheduled flights to: OpenFlights route data, 2014, with later moves (Berlin, Chengdu) carried over.
+const REACH = reachRaw as Record<string, number>
+// Closed to airlines, but still in the airport list.
+const CLOSED = new Set(['THF', 'TXL', 'NAY', 'ISL', 'DIA'])
 const FIELD = /air base|air force|naval|military|army|heliport|seaplane|aerodrome|air station|\(BA \d/i
 export type NearAirport = Airport & { away: number }
-/** Airports a traveller would use for a place, best first: near ones, with a preference for those with flights from abroad. */
-export function nearestAirports(at: LatLng, n = 3, within = 300): NearAirport[] {
-  const worth = (a: NearAirport) => a.away + (LOCAL.has(a.iata) ? 90 : HUBS.has(a.iata) || /international/i.test(a.name) ? 0 : 60)
-  return AIRPORTS.filter((a) => !FIELD.test(a.name)).map((a) => ({ ...a, away: Math.round(haversineKm(at, a)) })).filter((a) => a.away <= within).sort((a, b) => worth(a) - worth(b)).slice(0, n)
+/** Airports a traveller would use for a place, best first: near ones, and for a trip abroad those that connect to many countries. */
+export function nearestAirports(at: LatLng, n = 3, within = 300, abroad = true): NearAirport[] {
+  const reach = (a: Airport) => REACH[a.iata] ?? (/international/i.test(a.name) ? 2 : 0)
+  const worth = (a: NearAirport) => a.away + (reach(a) ? 0 : 60) - (abroad ? 30 : 8) * Math.log2(reach(a) + 1)
+  return AIRPORTS.filter((a) => !FIELD.test(a.name) && !CLOSED.has(a.iata)).map((a) => ({ ...a, away: Math.round(haversineKm(at, a)) })).filter((a) => a.away <= within).sort((a, b) => worth(a) - worth(b)).slice(0, n)
 }
 /** Minutes ahead of UTC on a date, from the nearest airport's time zone; read off the longitude where there is none. */
 export function utcOffset(at: LatLng, date: string): number {

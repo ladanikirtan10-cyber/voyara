@@ -11,6 +11,7 @@ const DATA: [string, string, string][] = [
   ['Weather', 'Open-Meteo, CC BY 4.0', 'https://open-meteo.com/'],
   ['Price levels', 'World Bank purchasing power parities, CC BY 4.0', 'https://data.worldbank.org/indicator/PA.NUS.PPP'],
   ['Exchange rates', 'Frankfurter, from central bank reference rates', 'https://frankfurter.dev/'],
+  ['Airports and where they connect', 'OpenFlights, ODbL', 'https://openflights.org/data'],
   ['Routes', 'OSRM, on OpenStreetMap roads', 'https://project-osrm.org/'],
 ]
 export default function Page() {

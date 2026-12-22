@@ -11,6 +11,11 @@ const at = (name: string, code: string, checkin: string, checkout: string) => ({
 
 describe('airports', () => {
   it.each([['Kyoto', 'JP', 'KIX'], ['Paris', 'FR', 'CDG'], ['Tokyo', 'JP', 'HND'], ['Ho Chi Minh City', 'VN', 'SGN'], ['New York City', 'US', 'JFK'], ['Delhi', 'IN', 'DEL']])('%s is served by an airport travellers use', (n, c, iata) => expect(nearestAirports(findCity(n, c)!).map((a) => a.iata)).toContain(iata))
+  it('puts first the airport with long-haul flights, not merely the nearest', () => {
+    const best = (n: string, c: string, abroad = true) => nearestAirports(findCity(n, c)!, 3, 300, abroad)[0].iata
+    expect(['Interlaken', 'Paris', 'London', 'Kyoto', 'Da Nang', 'Hanoi', 'Berlin', 'Delhi'].map((n, i) => best(n, ['CH', 'FR', 'GB', 'JP', 'VN', 'VN', 'DE', 'IN'][i]))).toEqual(['ZRH', 'CDG', 'LHR', 'KIX', 'DAD', 'HAN', 'BER', 'DEL'])
+    expect(best('Kyoto', 'JP', false)).toBe('ITM')
+  })
   it('knows clocks, including half hours', () => { expect(utcOffset(findCity('Delhi', 'IN')!, '2030-04-01')).toBe(330); expect(utcOffset(findCity('Paris', 'FR')!, '2030-07-01')).toBe(120); expect(utcOffset(findCity('Paris', 'FR')!, '2030-01-01')).toBe(60) })
 })
 describe('journeys', () => {

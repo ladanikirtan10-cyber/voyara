@@ -25,7 +25,7 @@ export function homeAirport(c: Pick<TripConfig, 'originAirport' | 'originCity'>)
 }
 
 const port = ({ iata, name, city, lat, lng, away }: Port): Port => ({ iata, name, city, lat, lng, away })
-const ports = (at: LatLng) => nearestAirports(at).map(port)
+const ports = (at: LatLng, abroad: boolean) => nearestAirports(at, 3, 300, abroad).map(port)
 
 /** `far[i]`: no road, or too long a drive, between stop i-1 and stop i. */
 export function journeys(stops: Stop[], far: boolean[], c: TripConfig): Journey[] {
@@ -38,7 +38,7 @@ export function journeys(stops: Stop[], far: boolean[], c: TripConfig): Journey[
   }
   const homeIn = home && countryCode(home.country), foreign = (s: Stop) => (homeIn ? homeIn !== s.country : home!.country !== country(s.country)?.name)
   if (home && haversineKm(home, first) > 250) {
-    const start = [port({ ...home, away: 0 })], a = ports(first), b = ports(last), km = haversineKm(home, first)
+    const start = [port({ ...home, away: 0 })], a = ports(first, foreign(first)), b = ports(last, foreign(last)), km = haversineKm(home, first)
     // The plan expects an arrival by early afternoon, which a long flight only makes by leaving the day before.
     const early = arrivalClock(home, first, first.checkin, 7 * 60, airMinutes(km) + 180) > 14 * 60, depart = early ? addDays(first.checkin, -1) : first.checkin
     const note = early ? 'Leaves the day before, to arrive in time for the first afternoon.' : undefined
@@ -48,7 +48,7 @@ export function journeys(stops: Stop[], far: boolean[], c: TripConfig): Journey[
       add('back', `${last.name} to ${home.city}`, b, start, [last, home], foreign(last), last.checkout)
     }
   }
-  stops.forEach((s, i) => { if (i && far[i]) add(`leg${i}`, `${stops[i - 1].name} to ${s.name}`, ports(stops[i - 1]), ports(s), [stops[i - 1], s], stops[i - 1].country !== s.country, s.checkin) })
+  stops.forEach((s, i) => { if (i && far[i]) add(`leg${i}`, `${stops[i - 1].name} to ${s.name}`, ports(stops[i - 1], stops[i - 1].country !== s.country), ports(s, stops[i - 1].country !== s.country), [stops[i - 1], s], stops[i - 1].country !== s.country, s.checkin) })
   const order = (j: Journey) => (j.id === 'back' ? 99 : j.id.startsWith('leg') ? +j.id.slice(3) : 0)
   return out.sort((x, y) => order(x) - order(y))
 }
