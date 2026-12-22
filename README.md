@@ -2,6 +2,8 @@
 
 Fly over the real Earth, explore places in 3D, and build a trip whose prices are traced to their source.
 
+**Live site: [voyara-ashy.vercel.app](https://voyara-ashy.vercel.app)**
+
 ```bash
 npm install
 cp .env.example .env.local   # everything in it is optional
