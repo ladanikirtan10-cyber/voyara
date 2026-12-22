@@ -1,6 +1,6 @@
 import OpeningHours from 'opening_hours'
 import { haversineKm } from './geo'
-import type { Activity, City, Day, LatLng, Pace, Place, TripConfig } from './types'
+import type { Activity, Basis, City, Day, LatLng, Pace, Place, TripConfig } from './types'
 
 // Deterministic scheduler. It only arranges places it is given; it never invents one.
 
@@ -13,13 +13,20 @@ const DAY_TRIP_KM = 35
 const MARGIN = 5 // minutes to park, wait or find the entrance
 const LUNCH = 12 * 60 + 30
 
-export type Travel = (a: LatLng, b: LatLng) => { km: number; minutes: number; basis: 'routed' | 'straight-line estimate' }
+export type Travel = (a: LatLng, b: LatLng) => { km: number; minutes: number; basis: Basis }
 
 /** Used only when no routing service answered; the UI shows the basis next to every figure. */
 export const straightLine: Travel = (a, b) => {
   const km = haversineKm(a, b) * 1.3
   const kmh = km < 15 ? 18 : km < 60 ? 40 : 65
   return { km, minutes: km < 0.2 ? 0 : Math.ceil((km / kmh) * 60), basis: 'straight-line estimate' }
+}
+
+/** Minutes a journey without a road takes out of the day. Times are allowances to plan around, not timetables. */
+export function awayBlock(a: LatLng, b: LatLng): { minutes: number; by: 'flight' | 'boat or flight' } {
+  const km = haversineKm(a, b)
+  // Air: 830 km/h, 40 minutes to climb and land, three hours for both airports. Sea: 35 km/h and two hours around it.
+  return km > 250 ? { minutes: Math.min(840, Math.round((km / 830) * 60 + 220)), by: 'flight' } : { minutes: Math.min(540, Math.max(150, Math.round((km / 35) * 60 + 120))), by: 'boat or flight' }
 }
 
 export const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`
@@ -39,6 +46,7 @@ export function isOpen(p: Place, date: string, from: number, minutes: number, cc
 function score(p: Place, c: TripConfig) {
   let s = p.id.startsWith('lm:') ? 5 : 0
   if (p.category && c.interests.includes(p.category)) s += 4
+  if (p.minor) s -= 3
   if (p.website) s += 0.5
   if (p.openingHours) s += 0.5
   return s
@@ -75,10 +83,11 @@ export function plan(c: TripConfig, cities: City[], pool: Record<number, Place[]
         push({ type: 'transfer', title: `Arrive in ${city.name} and check in`, minutes: 90, note: 'Kept light: adjust once your flight times are confirmed.' }, 13 * 60 + 30)
       } else if (kind === 'transfer') {
         const leg = travel(prev, city)
-        const start = 9 * 60, far = leg.km > 700
+        const start = 9 * 60, far = leg.km > 700 || leg.basis === 'no road', away = awayBlock(prev, city)
         // Beyond road-trip range the traveller flies; the schedule only reserves time for it.
-        const minutes = far ? 300 : Math.min(Math.round(leg.minutes * 1.2), 540)
-        push({ type: 'transfer', title: `Travel from ${prev.name} to ${city.name}`, minutes, travel: { km: leg.km, minutes: far ? 0 : leg.minutes, basis: leg.basis }, note: far ? 'Time block reserved for a flight including airport time. Choose the flight in Flights.' : 'By road. Trains may be faster where available.' }, start)
+        const minutes = far ? away.minutes : Math.min(Math.round(leg.minutes * 1.2), 540)
+        push({ type: 'transfer', title: `Travel from ${prev.name} to ${city.name}`, minutes, travel: far ? { km: haversineKm(prev, city), minutes: 0, basis: leg.basis === 'routed' ? 'straight-line estimate' : leg.basis } : { km: leg.km, minutes: leg.minutes, basis: leg.basis },
+          note: far ? `Time reserved for a ${away.by}, including the airport or harbour. Check real timetables.${away.minutes > 600 ? ' A journey this long can cross time zones and arrive the next day.' : ''}` : leg.basis === 'routed' ? 'By road. Trains may be faster where available.' : 'Road times were unavailable, so this is an estimate from the distance.' }, start)
         t = Math.ceil((start + minutes + 45) / 5) * 5; max = Math.max(0, Math.min(max, Math.floor((end - t) / 150)))
       } else if (kind === 'departure') {
         end = 12 * 60; max = 1
@@ -102,6 +111,7 @@ export function plan(c: TripConfig, cities: City[], pool: Record<number, Place[]
           const leg = travel(at, p), start = Math.ceil((t + leg.minutes + (leg.minutes ? MARGIN : 0)) / 5) * 5, minutes = p.visitMinutes ?? 60
           return { p, leg, start, minutes, far: haversineKm(city, p) > DAY_TRIP_KM }
         }).filter((o) => {
+          if (o.leg.basis === 'no road' && !wanted(o.p)) return false // across water, or beyond any road
           if (o.far && !(n === 0 && kind === 'full')) return false // day trips get their own day
           const back = o.far ? o.leg.minutes : 0
           return o.start + o.minutes + back <= (o.far ? 20 * 60 + 30 : end) && isOpen(o.p, date, o.start, o.minutes, city.country) !== false
@@ -111,7 +121,7 @@ export function plan(c: TripConfig, cities: City[], pool: Record<number, Place[]
         if (!lunched && !o.far && o.start + o.minutes > LUNCH + 75 && t < LUNCH && n > 0) { t = LUNCH; continue }
         used.add(o.p.id)
         push({ type: 'sight', title: o.p.name, place: o.p, minutes: o.minutes, travel: o.leg,
-          note: o.p.openingHours ? undefined : 'Opening hours not published in our sources. Check before you go.' }, o.start)
+          note: o.leg.basis === 'no road' ? 'No road reaches this place. Look for a boat, cable car, trail or guided trip, and allow more time.' : o.p.openingHours ? undefined : 'Opening hours not published in our sources. Check before you go.' }, o.start)
         t = Math.ceil((o.start + o.minutes + 10) / 5) * 5; at = o.p; n++
         if (o.far) { dinnerNote = 'day trip'; t = Math.ceil((t + o.leg.minutes) / 5) * 5; at = city; lunched = true; break }
       }
@@ -119,7 +129,7 @@ export function plan(c: TripConfig, cities: City[], pool: Record<number, Place[]
       if (kind === 'departure') push({ type: 'transfer', title: `Check out and leave ${city.name}`, minutes: 180, note: 'Time reserved for reaching the airport or station.' }, Math.max(t, 12 * 60))
       else {
         if (t < 16 * 60 + 30 && !dinnerNote) push({ type: 'rest', title: 'Free time to rest or wander', minutes: Math.min(120, 19 * 60 - t - 15) }, t + 10)
-        eat('Dinner', Math.max(19 * 60, t + 15))
+        if (t <= 21 * 60) eat('Dinner', Math.max(19 * 60, t + 15))
       }
       days.push({ index, date, cityId: city.id, cityName: city.name, kind, activities: acts.sort((a, b) => a.start.localeCompare(b.start)) })
       date = addDays(date, 1); index++

@@ -22,14 +22,14 @@ function Describe() {
   return (
     <form onSubmit={send} className="max-w-3xl space-y-3">
       {log.map((m, i) => <p key={i} className={m.role === 'user' ? 'text-mist' : 'whitespace-pre-line'}>{m.content}</p>)}
-      <label className="field">Describe the trip you want<textarea className="input min-h-32" required maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Ten days in Vietnam with my family from 12 March, two adults and two children, ₹3 lakh in total. Premium hotels, history, scenery and shopping." /></label>
+      <label className="field">Describe the trip you want<textarea className="input min-h-32" required maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Four days in Hallstatt, Austria from 12 March, two adults, ₹3 lakh in total. Any place on Earth works, and so do several: Da Nang, Hoi An and Hanoi." /></label>
       <button className="btn" disabled={s.busy}>{s.busy ? 'Working on it' : 'Plan it'}</button>
       {s.error && <Notice error={s.error} />}
     </form>
   )
 }
 
-export default function PlanForm({ first, include }: { first?: Stop; include?: { id: string; name: string } }) {
+export default function PlanForm({ first, include, from }: { first?: Stop; include?: { id: string; name: string }; from?: string }) {
   const router = useRouter()
   const [stops, setStops] = useState<Stop[]>(first ? [first] : [])
   const [f, setF] = useState({ startDate: inDays(45), adults: 2, childrenAges: [] as number[], rooms: 1, currency: 'USD', budget: '', style: 'premium', pace: 'balanced', food: 'any', interests: ['history', 'scenic'] as string[], transport: 'public', originAirport: '', originCity: '' })
@@ -38,13 +38,25 @@ export default function PlanForm({ first, include }: { first?: Stop; include?: {
   useEffect(() => { api('/api/preferences').then((p) => up(Object.fromEntries(['currency', 'style', 'pace', 'food', 'interests'].filter((k) => p[k]).map((k) => [k, p[k]])))).catch(() => {}) }, [])
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!stops.length) return set({ error: new Error('Add at least one city.') })
+    if (!stops.length) return set({ error: new Error('Add at least one destination.') })
     set({ busy: true })
     try {
       const r = await api('/api/trips', { config: { ...f, budget: f.budget ? +f.budget : undefined, originAirport: f.originAirport || undefined, originCity: f.originCity || undefined, stops: stops.map(({ cityId, nights }) => ({ cityId, nights })), include: include ? [include.id] : [] } })
       router.push(`/trips/${r.id}${r.warnings.length ? '?limited=1' : ''}`)
     } catch (err) { set({ error: err as Error }) }
   }
+  const [finding, setFinding] = useState<{ busy?: string; note?: string; error?: Error }>({})
+  // A country, region or landmark is not somewhere to sleep, so it becomes towns inside it, which the traveller can change.
+  const add = async (h: { type: string; id: string; name: string; wide?: boolean }) => {
+    if ((h.type === 'city' || h.type === 'place') && !h.wide) { setFinding({}); return setStops((l) => [...l, { cityId: +h.id, name: h.name, nights: 3 }].slice(0, 8)) }
+    setFinding({ busy: h.name })
+    try {
+      const r: { stops: Stop[] } = await api(`/api/bases?type=${h.type}&id=${encodeURIComponent(h.id)}&nights=${h.type === 'landmark' ? 3 : 7}`)
+      setStops((l) => [...l, ...r.stops.map(({ cityId, name, nights }) => ({ cityId, name, nights }))].slice(0, 8))
+      setFinding({ note: `${h.name} is planned from ${r.stops.map((x) => x.name).join(', ')}. Change the nights, remove a stop or add another.` })
+    } catch (error) { setFinding({ error: error as Error }) }
+  }
+  useEffect(() => { const [type, id, name] = (from ?? '').split('~'); if (type && id && name && !first) add({ type, id, name, wide: true }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const setStop = (i: number, p: Partial<Stop>) => setStops(stops.map((x, k) => (k === i ? { ...x, ...p } : x)))
   return (
     <div className="mt-8 space-y-12">
@@ -56,7 +68,8 @@ export default function PlanForm({ first, include }: { first?: Stop; include?: {
           <ol className="mt-5 space-y-2">{stops.map((x, i) => (
             <li key={i} className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3"><span className="font-place text-2xl">{x.name}</span>
               <div className="flex items-end gap-3"><Num label="Nights" value={x.nights} min={1} max={30} onChange={(nights) => setStop(i, { nights })} />{i > 0 && <button type="button" className="btn btn-quiet" onClick={() => { const c = [...stops]; [c[i - 1], c[i]] = [c[i], c[i - 1]]; setStops(c) }}>Earlier</button>}<button type="button" className="btn btn-quiet" onClick={() => setStops(stops.filter((_, k) => k !== i))}>Remove</button></div></li>))}</ol>
-          {stops.length < 8 && <div className="mt-4 max-w-sm"><p className="mb-1.5 text-sm text-mist">{stops.length ? 'Add another city' : 'First city'}</p><CitySearch clear onPick={(h) => setStops([...stops, { cityId: +h.id, name: h.name, nights: 3 }])} /></div>}
+          {stops.length < 8 && <div className="mt-4 max-w-sm"><p className="mb-1.5 text-sm text-mist">{stops.length ? 'Add another destination' : 'Destination'}</p><CitySearch clear onPick={add} /></div>}
+          <div className="mt-3 max-w-[62ch]">{finding.busy && <Loading>Finding towns to stay in for {finding.busy}</Loading>}{finding.note && <p role="status" className="text-mist">{finding.note}</p>}{finding.error && <Notice error={finding.error} />}</div>
           <div className="mt-6 grid gap-4 sm:grid-cols-2"><label className="field">Arrival date<input className="input" type="date" required min={inDays(0)} value={f.startDate} onChange={(e) => up({ startDate: e.target.value })} /></label><div className="field"><span>Leaving from</span><AirportSearch label="Leaving from" onPick={(originAirport, originCity) => up({ originAirport, originCity })} /></div></div>
         </section>
         <section><h2>Who is going</h2>

@@ -14,11 +14,17 @@ const sum = (mode: Mode, legs: Leg[], line: [number, number][], source: string):
   mode, legs, line, source, km: legs.reduce((s, l) => s + l.km, 0), minutes: legs.reduce((s, l) => s + l.minutes, 0),
 })
 
-const osrmRoute = async (base: string, pts: LatLng[]) => (await cached(`osrm:${base}:${path(pts)}`, 7 * 86400, async () => {
+/** Metres from a mapped road beyond which a place counts as having no road. */
+export const OFF_ROAD = 3000
+const offRoad = (): never => { throw new AppError('no_road', 'No road is mapped to one of these places, so there is no route to draw. It may need a boat, a flight or a trail.', 422) }
+
+const osrmRoute = async (base: string, pts: LatLng[]) => (await cached(`osrm2:${base}:${path(pts)}`, 7 * 86400, async () => {
   const j = await getJson(`${base}/${path(pts)}?overview=full&geometries=geojson`, {}, 'OSRM routing')
+  // OSRM moves each point to its nearest road, however far: a Maldivian island lands on a street in India.
+  if ((j.waypoints ?? []).some((x: any) => x.distance > OFF_ROAD)) return null
   const r = j.routes[0]
   return { legs: r.legs.map((l: any) => ({ km: l.distance / 1000, minutes: l.duration / 60 })) as Leg[], line: r.geometry.coordinates as [number, number][] }
-})).value
+})).value ?? offRoad()
 
 export async function route(pts: LatLng[], mode: Mode): Promise<Route> {
   if (mode === 'drive') {
@@ -49,10 +55,11 @@ export async function route(pts: LatLng[], mode: Mode): Promise<Route> {
 }
 
 /** Driving time/distance matrix, for scheduling. */
-export async function table(pts: LatLng[]): Promise<{ km: number[][]; minutes: number[][] }> {
-  const { value } = await cached(`osrmt:${path(pts)}`, 7 * 86400, async () => {
+export async function table(pts: LatLng[]): Promise<{ km: (number | null)[][]; minutes: (number | null)[][]; off: number[]; at: [number, number][] }> {
+  const { value } = await cached(`osrmt3:${path(pts)}`, 7 * 86400, async () => {
     const j = await getJson(`${osrm()}/table/v1/driving/${path(pts)}?annotations=duration,distance`, {}, 'OSRM routing')
-    return { km: j.distances.map((r: number[]) => r.map((d) => d / 1000)), minutes: j.durations.map((r: number[]) => r.map((d) => d / 60)) }
+    const by = (m: (number | null)[][], k: number) => m.map((r) => r.map((d) => (d == null ? null : d / k)))
+    return { km: by(j.distances, 1000), minutes: by(j.durations, 60), off: (j.sources ?? []).map((x: any) => x.distance ?? 0), at: (j.sources ?? []).map((x: any) => x.location) }
   })
   return value
 }

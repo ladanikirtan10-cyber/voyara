@@ -7,7 +7,7 @@ import { api, CURRENCIES, day, inDays, money, useApi } from '@/lib/client'
 import type { Trip } from '@/lib/trips'
 import type { HotelOffer } from '@/lib/types'
 import Stays, { type Bookable } from './Stays'
-import { CitySearch, Loading, Notice, Num, TripPicker, type TripRow } from './ui'
+import { CitySearch, type Hit, Loading, Notice, Num, TripPicker, type TripRow } from './ui'
 const MapView = dynamic(() => import('./MapView'), { ssr: false })
 
 const stamp = (s: string) => day(s, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -24,7 +24,7 @@ export default function Hotels({ initialCity }: { initialCity?: { id: number; na
   const trip = useApi<Trip>(tripId ? `/api/trips/${tripId}` : null)
   const prefs = useApi('/api/preferences')
   const [f, setF] = useState({ cityId: initialCity?.id ?? 0, cityName: initialCity?.name ?? '', checkin: inDays(45), checkout: inDays(48), adults: 2, rooms: 1, currency: 'USD', childrenAges: [] as number[] })
-  const [res, setRes] = useState<{ offers?: HotelOffer[]; places?: Bookable[]; cityUrl?: string; mapDown?: boolean; error?: Error; loading?: boolean }>({})
+  const [res, setRes] = useState<{ offers?: HotelOffer[]; places?: Bookable[]; cityUrl?: string; mapDown?: boolean; note?: string; km?: number; links?: { name: string; url: string }[]; nearTown?: { id: number; name: string; km: number }; error?: Error; loading?: boolean }>({})
   const [sort, setSort] = useState('recommended')
   const [filter, setFilter] = useState({ tier: 'all', max: '', refundable: false, rating: 0 })
   const [cmp, setCmp] = useState<string[]>([])
@@ -35,9 +35,15 @@ export default function Hotels({ initialCity }: { initialCity?: { id: number; na
     const t = trip.data, s = t?.stops[stop]
     if (t && s) { up({ cityId: s.cityId, cityName: s.name, checkin: s.checkin, checkout: s.checkout, adults: t.config.adults, rooms: t.config.rooms, currency: t.config.currency, childrenAges: t.config.childrenAges }); setRes({}); setCmp([]) }
   }, [trip.data?.id, stop]) // eslint-disable-line react-hooks/exhaustive-deps
+  const choosePlace = async (h: Hit) => {
+    setRes({})
+    if ((h.type === 'city' || h.type === 'place') && !h.wide) return up({ cityId: +h.id, cityName: h.name })
+    // A whole country has no single hotel list: start from its main town and say so.
+    try { const { stops: [s] } = await api(`/api/bases?type=${h.type}&id=${encodeURIComponent(h.id)}&nights=2`); up({ cityId: s.cityId, cityName: s.name }) } catch (error) { setRes({ error: error as Error }) }
+  }
   const search = async (e?: React.FormEvent) => {
     e?.preventDefault()
-    if (!f.cityId) return setRes({ error: new Error('Choose a city from the list first.') })
+    if (!f.cityId) return setRes({ error: new Error('Choose a destination from the list first.') })
     setRes((r) => ({ ...r, error: undefined, loading: true })); setCmp([])
     try { setRes(await api('/api/hotels', { ...f, nationality: prefs.data?.nationality ?? 'US', ...(tripId && { tripId, key: String(stop) }) })) } catch (error) { setRes({ error: error as Error }) }
   }
@@ -60,7 +66,7 @@ export default function Hotels({ initialCity }: { initialCity?: { id: number; na
       <h1>Hotels</h1>
       <form onSubmit={search} className="mt-8 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {!!trips.data?.trips.length && <TripPicker trips={trips.data.trips} value={tripId} onChange={(id) => { setTripId(id); setStop(0) }} />}
-        {trip.data && tripId ? <label className="field">Stop<select className="input" value={stop} onChange={(e) => setStop(+e.target.value)}>{trip.data.stops.map((s, i) => <option key={i} value={i}>{s.name}, {day(s.checkin)}</option>)}</select></label> : <div className="field"><span>City</span><CitySearch value={f.cityName} onPick={(h) => up({ cityId: +h.id, cityName: h.name })} /></div>}
+        {trip.data && tripId ? <label className="field">Stop<select className="input" value={stop} onChange={(e) => setStop(+e.target.value)}>{trip.data.stops.map((s, i) => <option key={i} value={i}>{s.name}, {day(s.checkin)}</option>)}</select></label> : <div className="field"><span>Destination</span><CitySearch value={f.cityName} onPick={choosePlace} /></div>}
         <label className="field">Check in<input type="date" className="input" required min={inDays(0)} disabled={!!tripId} value={f.checkin} onChange={(e) => up({ checkin: e.target.value })} /></label>
         <label className="field">Check out<input type="date" className="input" required min={f.checkin} disabled={!!tripId} value={f.checkout} onChange={(e) => up({ checkout: e.target.value })} /></label>
         {!tripId && <><Num label="Adults" value={f.adults} min={1} max={9} onChange={(adults) => up({ adults, rooms: Math.min(f.rooms, adults) })} /><Num label="Rooms" value={f.rooms} min={1} max={Math.min(5, f.adults)} onChange={(rooms) => up({ rooms })} /><label className="field">Currency<select className="input" value={f.currency} onChange={(e) => up({ currency: e.target.value })}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label></>}
@@ -68,7 +74,7 @@ export default function Hotels({ initialCity }: { initialCity?: { id: number; na
       </form>
       <div className="mt-8 space-y-3">{res.loading && <Loading>Looking for hotels</Loading>}{res.error && <Notice error={res.error} retry={() => search()} />}{added.error && <Notice error={added.error} />}{added.msg && <p role="status">{added.msg} <Link className="link" href={`/trips/${tripId}`}>Open itinerary</Link></p>}</div>
       {!res.offers && !res.places && !res.loading && !res.error && <p className="max-w-[60ch] text-mist">Any price shown here comes from a named source with the time it was fetched. Where there is no price, you get a link to the live one for your dates.</p>}
-      {res.places && <Stays key={f.cityId} places={res.places} mapDown={res.mapDown} cityUrl={res.cityUrl!} city={f.cityName} currency={f.currency} nights={Math.round((Date.parse(f.checkout) - Date.parse(f.checkin)) / 864e5)} onUse={tripId ? useStay : undefined} />}
+      {res.places && <Stays key={f.cityId} places={res.places} mapDown={res.mapDown} note={res.note} km={res.km} links={res.links ?? []} nearTown={res.nearTown} onNear={(t) => up({ cityId: t.id, cityName: t.name })} cityUrl={res.cityUrl!} city={f.cityName} currency={f.currency} nights={Math.round((Date.parse(f.checkout) - Date.parse(f.checkin)) / 864e5)} onUse={tripId ? useStay : undefined} />}
       {res.offers && (res.offers.length === 0 ? <p>No rooms are available for these dates. Try other dates or fewer rooms.</p> : <>
         {res.offers[0].status === 'test_quote' && <Notice><p>This server uses a sandbox key. These results are test data and cannot be booked.</p></Notice>}
         <div className="mt-6 flex flex-wrap items-end gap-4 border-y border-line py-4">

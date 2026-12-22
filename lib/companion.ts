@@ -1,12 +1,14 @@
 import { CATEGORIES, type Category, isStay } from './budget'
 import { AppError } from './errors'
-import { city, country, haversineKm, norm } from './geo'
+import { country, haversineKm, norm } from './geo'
 import { LANDMARKS, VISA_LINKS } from './landmarks'
-import { chooseStops, findPlaces, mergeRequests, parseCurrency, parseDate, parseMoney, parsePace, parseRequest, parseStyle } from './parse'
+import { findPlaces, mergeRequests, parseCurrency, parseDate, parseMoney, parsePace, parseRequest, parseStyle } from './parse'
+import { place } from './places'
+import { readPlaces, stopsFor } from './reader'
 import { nearby } from './providers/osm'
 import { route } from './providers/routing'
 import { forecast } from './providers/weather'
-import { wikipedia, wikivoyage } from './providers/wiki'
+import { articleFor, wikipedia, wikivoyage } from './providers/wiki'
 import { act, actionSchema, createTrip, getTrip, hotelSearch, hotelSearchSchema, type Trip } from './trips'
 import type { Place } from './types'
 import type { z } from 'zod'
@@ -38,7 +40,10 @@ const isQuestion = (t: string) => /^\s*(tell me|what|where|when|which|how|is|are
 
 async function answer(text: string, t?: Trip): Promise<string | undefined> {
   const f = findPlaces(text), stop = t && t.stops[0]
-  const c = f.cities[0]?.city ?? (!f.countries.length && !f.landmarks.length && stop ? city(stop.cityId) : undefined)
+  const read = f.unknown?.length ? await readPlaces(f) : undefined
+  if (read?.ask) return read.ask
+  if (read) f.cities = read.cities
+  const c = f.cities[0]?.city ?? (!f.countries.length && !f.landmarks.length && stop ? await place(stop.cityId) : undefined)
   const code = f.countries[0] ?? f.landmarks[0]?.country ?? c?.country
   const name = f.landmarks[0]?.wiki ?? c?.name ?? (code && country(code)?.name)
   if (!code || !name) return
@@ -54,7 +59,9 @@ async function answer(text: string, t?: Trip): Promise<string | undefined> {
   const topic: [RegExp, RegExp, string][] = [[/\b(eat|food|cuisine|dish|restaurant)/i, /^eat/i, 'food'], [/\b(shop|buy|market)/i, /^buy/i, 'shopping'], [/\b(safe|safety|danger|scam)/i, /safe|healthy/i, 'staying safe'], [/\b(get around|transport|metro|train|taxi)/i, /^get around/i, 'getting around'], [/\b(drink|nightlife|bar)\b/i, /^drink/i, 'nightlife'], [/\b(do|see|visit|attraction)/i, /^(see|do)$/i, 'what to see'], [/\bhistor/i, /^history/i, 'history']]
   const want = topic.find(([re]) => re.test(text))
   if (!f.cities.length && !f.countries.length && !f.landmarks.length && !want) return
-  const [v, w] = await Promise.allSettled([want ? wikivoyage(name) : Promise.resolve(null), wikipedia(name)])
+  // A town's article is matched by its location, because many places share a name.
+  const read2 = (site: 'wikipedia' | 'wikivoyage') => (c && !f.landmarks.length ? articleFor(site, c) : site === 'wikipedia' ? wikipedia(name) : wikivoyage(name))
+  const [v, w] = await Promise.allSettled([want ? read2('wikivoyage') : Promise.resolve(null), read2('wikipedia')])
   const voyage = v.status === 'fulfilled' ? v.value : null, wiki = w.status === 'fulfilled' ? w.value : null
   if (want) for (const a of [voyage, wiki]) {
     const hit = a && Object.entries(a.sections).find(([k, x]) => want[1].test(k) && x.length > 40)
@@ -68,9 +75,11 @@ async function startTrip(text: string, c: Turn): Promise<string> {
   const today = new Date().toISOString().slice(0, 10)
   const since = c.earlier.findLastIndex((x) => /\b(start over|new trip|forget (it|that))\b/i.test(x))
   const r = mergeRequests([...c.earlier.slice(Math.max(0, since)).filter((x) => !isQuestion(x) || parseRequest(x, today).nights), text].map((x) => parseRequest(x, today)))
-  const stops = chooseStops(r.places, r.nights)
+  const { stops, ask: which, missing, chosen } = await stopsFor(r.places, r.nights)
+  if (which) return which
+  if (missing.length) return `I could not find ${list(missing)} on the map${stops.length ? `, though I did find ${list(stops.map((x) => x.city.name))}` : ''}. Check the spelling, or add the country, for example “Hallstatt, Austria”.`
   if (!stops.length && !r.nights && !r.date) return HELP_NEW
-  const fixed = r.places.cities.length > 0 && r.places.cities.every((x) => x.nights)
+  const named = [...r.places.cities, ...(r.places.unknown ?? [])], fixed = named.length > 0 && named.every((x) => x.nights)
   const adults = r.adults
   const ask = [
     !stops.length && 'where you want to go', !r.nights && !fixed && 'how many days', !r.date && 'the date you arrive',
@@ -90,9 +99,10 @@ async function startTrip(text: string, c: Turn): Promise<string> {
   const assumed = [
     r.date!.assumed && `arrival on ${when(r.date!.date)}, since you gave only a month`,
     children > 0 && (r.ages?.length ?? 0) < children && 'age 8 for each child whose age you did not give',
-    !r.places.cities.length && r.places.countries.length > 0 && 'the choice of cities',
+    chosen.length > 0 && `where to stay in ${list(chosen)}`,
   ].filter(Boolean) as string[]
-  return `Your trip is ready: ${list(t.stops.map((x) => `${s(x.nights, 'night')} in ${x.name}`))}, ${country(t.stops[0].country)?.name}, from ${when(r.date!.date)}.${assumed.length ? ` I assumed ${list(assumed)}; tell me if that is wrong.` : ''}\n\n${money(t)}${warnings.length ? `\n\n${warnings.join(' ')}` : ''}`
+  const abroad = new Set(t.stops.map((x) => x.country)).size > 1
+  return `Your trip is ready: ${list(t.stops.map((x) => `${s(x.nights, 'night')} in ${x.name}${abroad ? ` (${country(x.country)?.name})` : ''}`))}${abroad ? '' : `, ${country(t.stops[0].country)?.name}`}, from ${when(r.date!.date)}.${assumed.length ? ` I assumed ${list(assumed)}; tell me if that is wrong.` : ''}\n\n${money(t)}${warnings.length ? `\n\n${warnings.join(' ')}` : ''}`
 }
 
 const daysOf = (t: Trip, text: string) => {
@@ -188,7 +198,7 @@ export async function respond(text: string, c: Turn): Promise<string> {
     const near = r.places.filter((p) => p.id !== (now && isStay(now) ? now.placeId : '')), rated = near.filter((p) => p.stars && p.stars >= floor && (!cheaper || p.stars <= (now?.stars ? now.stars - 1 : 3))).sort((a, b) => (cheaper ? a.stars! - b.stars! : b.stars! - a.stars!))
     const show = (rated.length ? rated : near).slice(0, 5)
     if (r.mapDown) return `OpenStreetMap is not answering right now, so I cannot list hotels. Live prices for your dates in ${at.name}: ${r.cityUrl}`
-    if (!show.length) return `OpenStreetMap lists no hotels near ${at.name}.`
+    if (!show.length) return `OpenStreetMap lists nowhere to stay within ${r.km} km of ${at.name}. ${r.nearTown ? `The nearest town is ${r.nearTown.name}, ${r.nearTown.km} km away. ` : ''}Live prices for your dates: ${r.cityUrl}`
     return `${rated.length ? `Hotels in ${at.name}${cheaper ? ' with fewer stars, which usually cost less' : ''}` : `No hotel in ${at.name} has a matching star rating on the map, so here are some central ones`}:\n${bullets(show.map((p) => `${p.name}${p.stars ? `, ${s(p.stars, 'star')}` : ''}`))}\nSay “use” and the name to choose one. I cannot see room rates; the Hotels page links each one to its live price for your dates.`
   }
 
@@ -241,7 +251,7 @@ export async function respond(text: string, c: Turn): Promise<string> {
     const near = (p: { lat: number; lng: number }) => t.stops.some((x) => haversineKm(p, x) <= 160)
     let p: Place | undefined = findPlaces(text).landmarks[0] ?? mentioned(text, LANDMARKS.filter(near))
     if (!p) for (const x of stop != null ? [t.stops[stop]] : t.stops) {
-      const got = (await Promise.allSettled([nearby(x, 'sight', 12000, 200), nearby(x, 'restaurant', 5000, 150)])).flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+      const got = (await Promise.allSettled([nearby(x, 'sight', 12000, 200), nearby(x, 'more', 25000, 200), nearby(x, 'restaurant', 5000, 150)])).flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
       if ((p = mentioned(text, got))) break
     }
     if (p) {
@@ -250,7 +260,9 @@ export async function respond(text: string, c: Turn): Promise<string> {
       const x = await change({ type: 'addPlace', place: { id: pid, name, kind, lat, lng, category, openingHours, fee, website, cuisine, diet, visitMinutes, source } }), i = x.days.findIndex((d) => d.activities.some((a) => a.place?.id === pid))
       return i < 0 ? `${name} is saved, but no day has room for it. Add a day or remove something.` : `${name} is on day ${i + 1}.\n${showDay(x, i)}`
     }
-    const other = findPlaces(text).cities.find((x) => !t.stops.some((y) => y.cityId === x.city.id))
+    const read = await readPlaces(findPlaces(text))
+    if (read.ask) return read.ask
+    const other = read.cities.find((x) => x.city.id && !t.stops.some((y) => y.cityId === x.city.id))
     if (other) {
       const n = other.nights ?? 2
       const x = await change({ type: 'update', patch: { stops: [...t.config.stops, { cityId: other.city.id, nights: n }] } })

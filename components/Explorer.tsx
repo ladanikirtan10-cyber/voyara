@@ -2,9 +2,11 @@
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AERIAL } from '@/lib/aerial'
 import { api, ApiError, duration, reducedMotion, useApi } from '@/lib/client'
 import { envsOf, type Tag } from '@/lib/environments'
 import { mapsLink } from '@/lib/links'
+import type { PhotorealKey } from '@/lib/photoreal'
 import { radiusFor, type ThemeId, THEMES, themesFor } from '@/lib/themes'
 import type { Landmark } from '@/lib/landmarks'
 import type { Trip } from '@/lib/trips'
@@ -111,15 +113,17 @@ function LandmarkInfo({ l }: { l: Landmark }) {
 
 export type ExplorerProps = {
   kind: 'city' | 'landmark' | 'destination'; id: string; name: string; cityId?: number; cityName: string; country: { code: string; name: string }; at: LatLng
-  zoom: number; pitch: number; bearing?: number; range: number; arrive: boolean; landmarks: Landmark[]; tilesKey?: string
+  zoom: number; pitch: number; bearing?: number; range: number; arrive: boolean; landmarks: Landmark[]; photoreal?: PhotorealKey
   tags?: Tag[] // characteristics from our destination list; measured from map data when absent
   category?: string
+  what?: string // "Village, Upper Austria, Austria"
+  wide?: boolean; reach?: number // too large to stay in one place; metres to look for places
   view?: string // the real spot a wide destination opens over
 }
 export default function Explorer(p: ExplorerProps) {
   const [kind, setKind] = useState<Kind>('sight')
   const [picked, setPicked] = useState<string | null>(p.kind === 'landmark' ? `lm:${p.id}` : null)
-  const [photo, setPhoto] = useState(!!p.tilesKey)
+  const [photo, setPhoto] = useState(!!p.photoreal)
   const [tour, setTour] = useState<string[]>([])
   const [mode, setMode] = useState<'drive' | 'walk' | 'transit'>('drive')
   const [route, setRoute] = useState<{ data?: any; error?: ApiError; loading?: boolean }>({})
@@ -131,7 +135,9 @@ export default function Explorer(p: ExplorerProps) {
   const kinds: [Kind, string][] = [...KINDS, ...themesFor(envs).map((t) => [t, THEMES[t].label] as [Kind, string])]
 
   // Places are looked up around `area`, which follows the traveller when they ask for it.
-  const base = p.kind === 'landmark' ? 1500 : p.kind === 'city' ? 5000 : 12000
+  const towns = useApi<{ stops: { cityId: number; name: string }[] }>(p.wide || p.kind === 'destination' ? `/api/bases?type=${p.kind === 'destination' ? 'destination' : 'place'}&id=${encodeURIComponent(p.id)}&nights=12` : null)
+  const aerial = AERIAL[p.country.code]
+  const base = p.reach ?? (p.kind === 'landmark' ? 1500 : p.kind === 'city' ? 5000 : 12000)
   const [area, setArea] = useState<{ at: LatLng; radius: number }>({ at: p.at, radius: base })
   const [seen, setSeen] = useState<{ at: LatLng; km: number }>()
   const onMove = useCallback((at: LatLng, wide: number) => setSeen((s) => (s && km(s.at, at) < 0.05 && Math.abs(s.km - wide) < 0.5 ? s : { at, km: wide })), [])
@@ -167,22 +173,26 @@ export default function Explorer(p: ExplorerProps) {
   return (
     <div className="pt-16 md:flex md:h-dvh">
       <div className="relative h-[62dvh] md:h-full md:flex-1">
-        {photo && p.tilesKey ? <Photoreal apiKey={p.tilesKey} {...(mark ? { lat: mark.lat, lng: mark.lng, range: mark.range } : { ...p.at, range: p.range })} className="h-full" />
-          : <MapView className="h-full" center={p.at} zoom={p.zoom} pitch={p.pitch} bearing={p.bearing ?? -20} env={envs[0]} onMove={onMove} arrive={p.arrive} pins={pins} selected={picked} onSelect={(id) => { const x = get(id); if (x) pick(x) }} line={route.data?.line} />}
-        {p.tilesKey && <button className="btn btn-small absolute right-3 top-3 z-10" onClick={() => setPhoto(!photo)}>{photo ? 'Show map with places' : 'Show photorealistic 3D'}</button>}
+        {photo && p.photoreal ? <Photoreal access={p.photoreal} {...(mark ? { lat: mark.lat, lng: mark.lng, range: mark.range } : { ...p.at, range: p.range })} className="h-full" />
+          : <MapView className="h-full" center={p.at} zoom={p.zoom} pitch={p.pitch} bearing={p.bearing ?? -20} env={envs[0]} country={p.country.code} onMove={onMove} arrive={p.arrive} pins={pins} selected={picked} onSelect={(id) => { const x = get(id); if (x) pick(x) }} line={route.data?.line} />}
+        {p.photoreal && <button className="btn btn-small absolute right-3 top-3 z-10" onClick={() => setPhoto(!photo)}>{photo ? 'Show map with places' : 'Show photorealistic 3D'}</button>}
         {moved && !photo && <button className="btn btn-small absolute left-1/2 top-[4.25rem] z-10 -translate-x-1/2 shadow-md" onClick={() => setArea({ at: seen.at, radius: Math.min(25000, Math.max(1500, (seen.km / 2) * 1000)) })}>Find places in this area</button>}
       </div>
       <aside className="border-line bg-paper px-6 pb-20 pt-6 md:h-full md:w-[27rem] md:overflow-y-auto md:border-l">
         <p className="text-mist"><Link className="link" href={`/country/${p.country.code}`}>{p.country.name}</Link>{p.kind === 'landmark' && p.cityId && <>, <Link className="link" href={`/city/${p.cityId}`}>{p.cityName}</Link></>}</p>
         <h1 className="mt-2 text-[clamp(2.2rem,4vw,3.2rem)]!">{p.name}</h1>
         <p className="mt-2">{tags ? tags.join(', ') : measured.error ? '' : <span className="text-mist">Reading the landscape</span>}</p>
+        {p.what && <p className="text-sm text-mist">{p.what}. <span className="num">{p.at.lat.toFixed(4)}, {p.at.lng.toFixed(4)}</span></p>}
         {p.view && <p className="text-sm text-mist">The view opens over {p.view}.</p>}
         <div className="mt-5 flex flex-wrap gap-2">
           <SaveButton id={`${p.kind}:${p.id}`} name={p.name} href={p.kind === 'city' ? `/city/${p.id}` : p.kind === 'destination' ? `/destination/${p.id}` : `/explore/${p.id}`} />
-          {p.cityId && <Link className="btn btn-quiet" href={`/hotels?city=${p.cityId}`}>Hotels in {p.cityName}</Link>}
-          {p.kind !== 'landmark' && p.cityId && <Link className="btn" href={`/plan?city=${p.cityId}`}>Plan a trip here</Link>}
+          {p.cityId && !p.wide && <Link className="btn btn-quiet" href={`/hotels?city=${p.cityId}`}>Hotels in {p.cityName}</Link>}
+          {p.kind !== 'landmark' && p.cityId && <Link className="btn" href={p.wide || p.kind === 'destination' ? `/plan?from=${encodeURIComponent(`${p.kind === 'destination' ? 'destination' : 'place'}~${p.id}~${p.name}`)}` : `/plan?city=${p.cityId}`}>Plan a trip here</Link>}
+          <a className="btn btn-quiet" target="_blank" rel="noreferrer" href={`https://earth.google.com/web/@${p.at.lat},${p.at.lng},0a,${Math.round(p.range)}d,35y,20h,60t,0r`}>Open in Google Earth</a>
           <button className="btn btn-quiet" aria-expanded={chat} onClick={() => setChat(!chat)}>Ask the companion</button>
         </div>
+
+        {!!towns.data?.stops.length && <section className="mt-6"><h3>Towns to stay in</h3><div className="mt-3 flex flex-wrap gap-2">{towns.data.stops.map((s) => <Link key={s.cityId} className="choice inline-flex items-center" href={`/city/${s.cityId}`}>{s.name}</Link>)}</div></section>}
 
         {sel && (
           <section ref={panel} className="mt-8 space-y-4 border-t border-line pt-6">
@@ -224,7 +234,7 @@ export default function Explorer(p: ExplorerProps) {
         </section>
 
         {p.kind !== 'landmark' && <section className="mt-10 space-y-8 border-t border-line pt-6"><Guide type={p.kind} id={p.id} compact /><div><h3 className="mb-3">Weather</h3><Weather lat={p.at.lat} lng={p.at.lng} place={p.view ?? p.name} /></div></section>}
-        {!p.tilesKey && <p className="mt-10 text-sm text-mist">Terrain, imagery and building heights are real map data, at true scale. Satellite detail is about 10 metres and building detail varies by place. Photorealistic 3D needs a Google Map Tiles key, which is not connected.</p>}
+        {!p.photoreal && <p className="mt-10 text-sm text-mist">Terrain, imagery and building heights are real map data, at true scale. {aerial ? `Close up, the ground is ${p.country.name}'s own aerial photography, with ${aerial.detail} detail.` : 'Satellite detail is about 10 metres here, because no free aerial survey covers this country.'} {aerial && !aerial.solid ? 'Buildings are see-through shapes at their mapped heights.' : 'Buildings are plain shapes at their mapped heights.'} For photographed buildings, open the same view in Google Earth.</p>}
       </aside>
       {chat && <aside aria-label="Companion" className="fixed inset-x-3 bottom-3 z-30 flex h-[min(34rem,72dvh)] flex-col rounded-lg border border-line bg-paper p-5 shadow-lg sm:left-auto sm:w-[25rem]"><button className="link mb-2 self-end text-sm" onClick={() => setChat(false)}>Close companion</button>{trips.data ? <>{trips.data.trips[0] && <p className="border-b border-line pb-2 text-sm text-mist">Changing <Link className="link" href={`/trips/${trips.data.trips[0].id}`}>{trips.data.trips[0].title}</Link></p>}<Chat tripId={trips.data.trips[0]?.id} onChange={trips.reload} /></> : trips.error ? <Notice error={trips.error} retry={trips.reload} /> : <Loading />}</aside>}
     </div>

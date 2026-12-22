@@ -41,7 +41,7 @@ beforeAll(async () => {
     if (url.includes('frankfurter')) return json(['INR', 'USD', 'VND'].map((quote) => ({ date: '2027-01-01', quote, rate: quote === 'USD' ? 0.0125 : 80 })))
     if (url.includes('overpass-api')) return new Response('busy', { status: 504 }) // the mirror must take over
     
-    if (url.includes('overpass')) { const q = String(init.body.get('data')), m = q.match(/around:\d+,([-\d.]+),([-\d.]+)/)!; return osm(q.includes('"tourism"="hotel"') ? 'hotel' : q.includes('restaurant') ? 'restaurant' : 'sight', +m[1], +m[2]) }
+    if (url.includes('overpass')) { const q = String(init.body.get('data')), m = q.match(/around:\d+,([-\d.]+),([-\d.]+)/)!; return osm(q.includes('guest_house') ? 'hotel' : q.includes('restaurant') ? 'restaurant' : 'sight', +m[1], +m[2]) }
     throw new Error('offline')
   }))
 })

@@ -32,3 +32,10 @@ export async function season(at: LatLng) {
     return seasonFromDaily(j.daily.time, j.daily.temperature_2m_max, j.daily.precipitation_sum)
   })
 }
+
+/** Metres above sea level, from the Copernicus 90 m model Open-Meteo serves. */
+export async function heights(pts: LatLng[]): Promise<number[]> {
+  if (!pts.length) return []
+  const f = (k: 'lat' | 'lng') => pts.map((p) => p[k].toFixed(4)).join(',')
+  return (await cached(`ele:${f('lat')}:${f('lng')}`, 365 * 86400, async () => (await getJson(`https://api.open-meteo.com/v1/elevation?latitude=${f('lat')}&longitude=${f('lng')}`, {}, 'Open-Meteo')).elevation as number[])).value
+}

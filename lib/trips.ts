@@ -3,15 +3,17 @@ import { z } from 'zod'
 import { type Allowances, type Category, CATEGORIES, computeBudget, isStay, savings, type Selections } from './budget'
 import { query } from './db'
 import { AppError } from './errors'
-import { airport, city, country, haversineKm } from './geo'
-import { flightLinks, hotelLink } from './links'
+import { airport, biggestNear, country, haversineKm } from './geo'
+import { flightLinks, hotelLink, stayLinks } from './links'
+import { isWide, place as placeById, where } from './places'
 import { LANDMARKS } from './landmarks'
 import { addDays, plan, straightLine, type Travel } from './planner'
 import { flightsReady, searchFlights, type FlightQuery } from './providers/flights'
 import { rates } from './providers/fx'
 import { hotelsReady, nights, searchHotels } from './providers/hotels'
 import { nearby } from './providers/osm'
-import { table } from './providers/routing'
+import { heights } from './providers/weather'
+import { OFF_ROAD, table } from './providers/routing'
 import type { City, Day, FlightOffer, HotelOffer, LatLng, Place, Stay, TripConfig } from './types'
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((d) => !Number.isNaN(Date.parse(d)), 'not a real date')
@@ -52,41 +54,80 @@ async function row(userId: string, id: string): Promise<Row> {
   return r
 }
 
-const stopCities = (c: TripConfig): City[] => c.stops.map((s) => {
-  const x = city(s.cityId)
-  if (!x) throw new AppError('invalid', `Unknown city ${s.cityId}.`)
-  return x
-})
-
-/** Curated landmarks plus OpenStreetMap places for a city. A failing source is reported, not hidden. */
-async function poolFor(c: City, warnings: string[]): Promise<Place[]> {
-  const marks: Place[] = LANDMARKS.filter((l) => !l.viewOnly && l.country === c.country && haversineKm(l, c) < 160)
-  const got = await Promise.allSettled([nearby(c, 'sight', 12000, 60), nearby(c, 'restaurant', 5000, 150)])
-  if (got.some((g) => g.status === 'rejected')) warnings.push(`OpenStreetMap did not answer for ${c.name}, so suggestions there are limited to our landmark index.`)
-  const osm = got.flatMap((g) => (g.status === 'fulfilled' ? g.value : []))
-  return [...marks, ...osm.filter((p) => !marks.some((m) => haversineKm(m, p) < 0.25 && p.kind === 'sight'))]
+const stopCities = async (c: TripConfig): Promise<City[]> => {
+  const out: City[] = [] // one after the other: the gazetteers ask for that
+  for (const s of c.stops) {
+    const x = out.find((y) => y.id === s.cityId) ?? (await placeById(s.cityId))
+    if (!x) throw new AppError('invalid', `Unknown place ${s.cityId}.`)
+    out.push(x)
+  }
+  return out
 }
 
+/** Curated landmarks plus OpenStreetMap places around a stop. A failing source is reported, not hidden. */
+async function poolFor(c: City, warnings: string[], nights = 3): Promise<Place[]> {
+  const marks: Place[] = LANDMARKS.filter((l) => !l.viewOnly && l.country === c.country && haversineKm(l, c) < 160)
+  const got = await Promise.allSettled([nearby(c, 'sight', 12000, 60), nearby(c, 'restaurant', 5000, 150)])
+  const [sights, food] = got.map((g) => (g.status === 'fulfilled' ? g.value : null))
+  if (!sights || !food) warnings.push(`OpenStreetMap did not answer for ${c.name}, so suggestions there may be incomplete.`)
+  const osm = [...(sights ?? [])]
+  const add = (more: Place[]) => osm.push(...more.filter((p) => !osm.some((x) => x.id === p.id || (x.name === p.name && haversineKm(x, p) < 1))))
+  const worth = () => marks.length + osm.filter((p) => !p.minor).length
+  // Villages, islands and parks have few entries close by. Look for anything named nearby, then for well-known sights a
+  // day trip away. Squares and small places of worship only fill what is left, one a night.
+  if (sights && worth() < nights * 4) {
+    const more = await nearby(c, 'more', 25000, 80).catch(() => [])
+    add(more.filter((p) => !p.minor))
+    if (worth() < nights * 3) add(await nearby(c, 'sight', 60000, 40).catch(() => []))
+    add(more.filter((p) => p.minor).sort((a, b) => haversineKm(c, a) - haversineKm(c, b)).slice(0, nights))
+    if (worth() < 3) warnings.push(`Few places to visit are mapped around ${c.name}, so some days there are left open.`)
+  }
+  const eat = food && food.length < 6 ? [...food, ...(await nearby(c, 'restaurant', 25000, 60).catch(() => [])).filter((p) => !food.some((x) => x.id === p.id))] : food ?? []
+  return [...marks, ...osm.filter((p) => !marks.some((m) => haversineKm(m, p) < 0.25)), ...eat]
+}
+
+const stopReach = (c: City) => Math.min(15_000, Math.max(OFF_ROAD, (c.km ?? 0) * 700))
 /** Road matrix for the places most likely to be scheduled; anything else falls back to a labelled estimate. */
 async function travelFor(cities: City[], pool: Pool): Promise<Travel> {
   const maps = await Promise.all(cities.map(async (c) => {
     const pts: LatLng[] = [c, ...(pool[c.id] ?? []).filter((p) => p.kind === 'sight').slice(0, 60)]
-    const t = await table(pts).catch(() => null)
-    return t && { t, idx: new Map(pts.map((p, i) => [`${p.lat},${p.lng}`, i])) }
+    const t = await table(pts).catch(() => null).then((x) => x && { ...x, off: [...x.off] })
+    // The nearest road can be far below: a summit 600 m from a valley road is a climb or a cable car, not a walk.
+    const above = t ? t.off.flatMap((d, i) => (i && d >= 150 && d <= 1000 ? [i] : [])).slice(0, 50) : []
+    if (t && above.length) {
+      const h = await heights([...above.map((i) => pts[i]), ...above.map((i) => ({ lng: t.at[i][0], lat: t.at[i][1] }))]).catch(() => [])
+      above.forEach((i, n) => { if (Math.abs(h[n] - h[n + above.length]) > 120) t.off[i] = Infinity })
+    }
+    // A sight more than a kilometre from any road is a hike, a cable car or a boat, not a drive. The centre of an island or
+    // park may sit further from one and still be reached by it.
+    return t && { t, idx: new Map(pts.map((p, i) => [`${p.lat},${p.lng}`, i])), stop: (i: number): boolean => i === 0, reach: (i: number) => (i ? 1000 : stopReach(c)) }
   }))
   const inter = cities.length > 1 ? await table(cities).catch(() => null) : null
-  if (inter) maps.push({ t: inter, idx: new Map(cities.map((p, i) => [`${p.lat},${p.lng}`, i])) })
+  if (inter) maps.push({ t: inter, idx: new Map(cities.map((p, i) => [`${p.lat},${p.lng}`, i])), stop: () => true, reach: (i) => stopReach(cities[i]) })
   return (a, b) => {
     for (const m of maps) {
       const i = m?.idx.get(`${a.lat},${a.lng}`), j = m?.idx.get(`${b.lat},${b.lng}`)
-      if (m && i != null && j != null && m.t.minutes[i]?.[j] != null) return { km: m.t.km[i][j], minutes: m.t.km[i][j] < 0.2 ? 0 : Math.ceil(m.t.minutes[i][j]), basis: 'routed' }
+      if (!m || (i == null && j == null)) continue
+      if (i == null || j == null) {
+        // One end is a restaurant or a hotel, which the matrix leaves out. The other may still be known to have no road.
+        const k = (i ?? j)!
+        if (!m.stop(k) && (m.t.off[k] ?? 0) > m.reach(k) && (m.t.off[0] ?? 0) <= m.reach(0) && haversineKm(a, b) > 0.5) return { ...straightLine(a, b), km: haversineKm(a, b), basis: 'no road' }
+        continue
+      }
+      const km = m.t.km[i]?.[j], minutes = m.t.minutes[i]?.[j], off = [i, j].map((k) => m.t.off[k] ?? 0), ok = off.every((d, n) => d <= m.reach([i, j][n]))
+      // What the router leaves out between the road and the door is walked, at 4 km/h with a third added for bends.
+      const foot = off.map((d, n) => (m.stop([i, j][n]) || d < 300 ? 0 : d)).reduce((x, y) => x + y) / 1000
+      if (km != null && minutes != null && ok) return foot ? { km: Math.max(km + foot, haversineKm(a, b)), minutes: Math.ceil(minutes + foot * 20), basis: 'straight-line estimate' } : { km, minutes: km < 0.2 ? 0 : Math.ceil(minutes), basis: 'routed' }
+      // The router answered and knows no road. On an unmapped island a short hop is still a walk; further away means water.
+      const flat = straightLine(a, b), unmapped = (m.t.off[0] ?? 0) > m.reach(0)
+      return unmapped && haversineKm(a, b) < 3 ? flat : { ...flat, km: haversineKm(a, b), basis: 'no road' }
     }
     return straightLine(a, b)
   }
 }
 
 async function replan(id: string, c: TripConfig, pool: Pool) {
-  const cities = stopCities(c)
+  const cities = await stopCities(c)
   const days = plan(c, cities, pool, await travelFor(cities, pool))
   await query('DELETE FROM itinerary_days WHERE trip_id=$1', [id])
   for (const d of days) {
@@ -98,8 +139,8 @@ async function replan(id: string, c: TripConfig, pool: Pool) {
 export async function createTrip(userId: string, input: unknown, title?: string) {
   const c = configSchema.parse(input) as TripConfig
   if (c.startDate < new Date().toISOString().slice(0, 10)) throw new AppError('invalid', 'The start date is in the past.')
-  const cities = stopCities(c), warnings: string[] = [], pool: Pool = {}
-  for (const x of cities) pool[x.id] ??= await poolFor(x, warnings)
+  const cities = await stopCities(c), warnings: string[] = [], pool: Pool = {}
+  for (const [i, x] of cities.entries()) pool[x.id] ??= await poolFor(x, warnings, c.stops[i].nights)
   for (const x of cities) {
     const k = country(x.country)!
     await query('INSERT INTO destinations VALUES ($1,$2) ON CONFLICT DO NOTHING', [k.code, k.name])
@@ -125,7 +166,7 @@ async function latestOffers<T>(userId: string, kind: 'hotel' | 'flight', tripId:
 
 export async function getTrip(userId: string, id: string) {
   const r = await row(userId, id)
-  const ds = await query('SELECT idx, to_char(date, \'YYYY-MM-DD\') AS date, city_id, city_name, kind FROM itinerary_days WHERE trip_id=$1 ORDER BY idx', [id])
+  const ds = await query('SELECT idx, to_char(date, \'YYYY-MM-DD\') AS date, city_id::float8 AS city_id, city_name, kind FROM itinerary_days WHERE trip_id=$1 ORDER BY idx', [id])
   const as = await query('SELECT day_idx, data FROM activities WHERE trip_id=$1 ORDER BY day_idx, position', [id])
   const days: Day[] = ds.map((d) => ({ index: d.idx, date: d.date, cityId: d.city_id, cityName: d.city_name, kind: d.kind, activities: as.filter((a) => a.day_idx === d.idx).map((a) => a.data) }))
   const fx = await rates(r.config.currency).catch(() => null)
@@ -134,15 +175,37 @@ export async function getTrip(userId: string, id: string) {
   for (const i of Object.keys(r.selections.hotels ?? {})) hotels[i] = await latestOffers<HotelOffer>(userId, 'hotel', id, i)
   const flights = await Promise.all((['international', 'domestic'] as const).map(async (key) => ({ key, offers: r.selections.flights?.[key] ? await latestOffers<FlightOffer>(userId, 'flight', id, key) : [] })))
   const dates = stopDates(r.config)
-  const cities = stopCities(r.config)
+  const cities = await stopCities(r.config)
   const placed = new Set(days.flatMap((d) => d.activities.flatMap((a) => a.place?.id ?? [])))
   const pool = Object.values(r.places).flat()
   return {
     id, title: r.title, config: r.config, days, selections: r.selections, allowances: r.allowances, budget, fx: fx && { date: fx.date, source: fx.source },
     savings: savings(budget, r.config, r.selections, { hotels, flights }, fx?.rates ?? null),
-    stops: r.config.stops.map((s, i) => ({ ...s, ...dates[i], name: cities[i].name, country: cities[i].country, lat: cities[i].lat, lng: cities[i].lng })),
+    stops: r.config.stops.map((s, i) => ({ ...s, ...dates[i], name: cities[i].name, country: cities[i].country, region: cities[i].region, kind: cities[i].kind, lat: cities[i].lat, lng: cities[i].lng })),
+    evidence: evidence(days, budget, !!fx),
     unscheduled: pool.filter((p) => r.config.include.includes(p.id) && !placed.has(p.id)).map((p) => p.name),
   }
+}
+
+export type Evidence = { what: string; status: 'verified' | 'estimated' | 'unavailable'; detail: string }
+/** What in this trip is a sourced fact, what is our arithmetic, and what nobody could tell us. */
+function evidence(days: Day[], b: ReturnType<typeof computeBudget>, fx: boolean): Evidence[] {
+  const acts = days.flatMap((d) => d.activities), sights = acts.filter((a) => a.type === 'sight' && a.place), hours = sights.filter((a) => a.place!.openingHours).length
+  const legs = acts.filter((a) => a.travel && a.travel.km > 0.2), routed = legs.filter((a) => a.travel!.basis === 'routed').length, away = legs.filter((a) => a.travel!.basis === 'no road').length
+  const out: Evidence[] = []
+  const n = (k: number, one: string) => `${k} ${one}${k === 1 ? '' : 's'}`
+  if (sights.length) out.push({ what: 'Places to visit', status: 'verified', detail: `${n(sights.length, 'visit')} at real, mapped locations. Visit lengths are our planning estimate.` })
+  else out.push({ what: 'Places to visit', status: 'unavailable', detail: 'No source lists places to visit here, so the days are open.' })
+  if (hours) out.push({ what: 'Opening hours', status: 'verified', detail: `Published for ${hours} of ${n(sights.length, 'visit')}.` })
+  if (sights.length > hours) out.push({ what: 'Opening hours', status: 'unavailable', detail: `Not published for ${n(sights.length - hours, 'visit')}. Check before you go.` })
+  if (routed) out.push({ what: 'Travel times', status: 'verified', detail: `${n(routed, 'journey')} measured on real roads, without live traffic.` })
+  if (legs.length > routed + away) out.push({ what: 'Travel times', status: 'estimated', detail: `${n(legs.length - routed - away, 'journey')} estimated from straight-line distance.` })
+  if (away) out.push({ what: 'Travel times', status: 'unavailable', detail: `${n(away, 'journey')} with no road between the places. Look up boats or flights.` })
+  const est = b.lines.filter((l) => l.status === 'estimate' && l.amount != null).map((l) => l.label.toLowerCase())
+  if (est.length) out.push({ what: 'Costs', status: 'estimated', detail: `${[...new Set(est)].join(', ')}: planning assumptions you can change in the budget.` })
+  if (b.missing.length) out.push({ what: 'Costs', status: 'unavailable', detail: `${[...new Set(b.missing)].join(', ')}: left out of the total until you add a price.` })
+  if (!fx) out.push({ what: 'Exchange rates', status: 'unavailable', detail: 'The rate service did not answer, so amounts in other currencies are left out.' })
+  return out
 }
 export type Trip = Awaited<ReturnType<typeof getTrip>>
 
@@ -200,12 +263,12 @@ export async function act(userId: string, id: string, a: z.infer<typeof actionSc
       }
       r.config = next
       const fresh: string[] = []
-      for (const x of stopCities(next)) r.places[x.id] ??= await poolFor(x, fresh)
+      for (const [i, x] of (await stopCities(next)).entries()) r.places[x.id] ??= await poolFor(x, fresh, next.stops[i].nights)
       break
     }
     case 'addPlace': {
       if (LANDMARKS.some((l) => l.id === a.place.id && l.viewOnly)) throw new AppError('view_only', `${a.place.name} is reached by a trek of several days, so Voyara cannot schedule it as a day visit.`)
-      const near = stopCities(c).map((x) => ({ x, km: haversineKm(x, a.place) })).sort((p, q) => p.km - q.km)[0]
+      const near = (await stopCities(c)).map((x) => ({ x, km: haversineKm(x, a.place) })).sort((p, q) => p.km - q.km)[0]
       if (near.km > 160) throw new AppError('too_far', `${a.place.name} is ${Math.round(near.km)} km from the nearest stop. Add a stop closer to it first.`)
       const pool = (r.places[near.x.id] ??= [])
       if (!pool.some((p) => p.id === a.place.id)) pool.push(a.place as Place)
@@ -234,7 +297,7 @@ export async function act(userId: string, id: string, a: z.infer<typeof actionSc
       return save(userId, r, false)
     }
     case 'chooseStay': {
-      const s = stopDates(c)[a.stop], at = stopCities(c)[a.stop]
+      const s = stopDates(c)[a.stop], at = (await stopCities(c))[a.stop]
       if (!s) throw new AppError('invalid', 'No such stop.')
       if (haversineKm(at, a.place) > 60) throw new AppError('too_far', `${a.place.name} is too far from ${at.name}.`)
       const { id: placeId, name, lat, lng, address, stars } = a.place
@@ -252,14 +315,14 @@ export async function act(userId: string, id: string, a: z.infer<typeof actionSc
     case 'clearFlight': delete r.selections.flights?.[a.key]; return save(userId, r, false)
   }
   // A quote is only valid for the dates and party it was issued for.
-  const dates = stopDates(r.config)
+  const dates = stopDates(r.config), at = await stopCities(r.config)
   for (const [i, h] of Object.entries(r.selections.hotels ?? {})) {
     const d = dates[+i]
     if (d?.checkin === h.checkin && d.checkout === h.checkout) continue
     if (!d || !isStay(h)) { delete r.selections.hotels![i]; continue }
     // The hotel itself still stands. A nightly price typed for the same arrival carries over; otherwise it must be checked again.
     const perNight = d.checkin === h.checkin ? h.perNight : null
-    r.selections.hotels![i] = { ...h, ...d, perNight, total: perNight && perNight * nights(d.checkin, d.checkout), bookingUrl: hotelLink(h.name, stopCities(r.config)[+i].name, { ...d, adults: r.config.adults, childrenAges: r.config.childrenAges, rooms: r.config.rooms, currency: r.config.currency }) }
+    r.selections.hotels![i] = { ...h, ...d, perNight, total: perNight && perNight * nights(d.checkin, d.checkout), bookingUrl: hotelLink(h.name, at[+i].name, { ...d, adults: r.config.adults, childrenAges: r.config.childrenAges, rooms: r.config.rooms, currency: r.config.currency }) }
   }
   if (a.type === 'update' && (a.patch.adults || a.patch.childrenAges || a.patch.rooms || a.patch.startDate || a.patch.stops)) r.selections = {}
   return save(userId, r, true)
@@ -281,18 +344,25 @@ export const hotelSearchSchema = z.object({
   tripId: z.uuid().optional(), key: z.string().max(10).optional(), hotelIds: z.array(z.string().max(60)).max(5).optional(),
 })
 export async function hotelSearch(userId: string, q: z.infer<typeof hotelSearchSchema>) {
-  const at = city(q.cityId)
-  if (!at) throw new AppError('invalid', 'Unknown city.')
+  const at = await placeById(q.cityId)
+  if (!at) throw new AppError('invalid', 'Unknown place.')
   if (q.tripId) await row(userId, q.tripId)
-  if (!hotelsReady()) {
-    // No price provider: real hotels from OpenStreetMap, each linking to a site that has the live rate.
-    const got = await nearby(at, 'hotel', 8000, 150).catch((e) => { if (e instanceof AppError) return null; throw e })
-    const places = got ?? []
-    return { priced: false as const, mapDown: !got, places: places.map((p) => ({ ...p, bookingUrl: hotelLink(p.name, at.name, q) })), cityUrl: hotelLink('', at.name, q) }
+  let note: string | undefined
+  if (hotelsReady()) {
+    const offers = await searchHotels({ ...q, at }).catch((e) => { if (e instanceof AppError) return e; throw e })
+    if (!(offers instanceof AppError) && offers.length) { await record(userId, 'hotel', q, offers); return { priced: true as const, offers } }
+    note = offers instanceof AppError ? `The price provider did not answer (${offers.message}) These are mapped places without prices.` : `The price provider has no rooms in ${at.name} for these dates. These are mapped places without prices.`
   }
-  const offers = await searchHotels({ ...q, at })
-  await record(userId, 'hotel', q, offers)
-  return { priced: true as const, offers }
+  // No price: real places from OpenStreetMap, each linking to a site that has the live rate. Remote areas look further out.
+  let got: Place[] | null = null, km = 0
+  for (const r of isWide(at) ? [25, 50] : [8, 25, 50]) {
+    const found = await nearby(at, 'hotel', r * 1000, 250).catch((e) => { if (e instanceof AppError) return null; throw e })
+    if (found) { got = found; km = r }
+    if (!found || found.length) break
+  }
+  const full = [at.name, where(at)].filter(Boolean).join(', '), town = biggestNear(at, 20)
+  return { priced: false as const, note, mapDown: !got, km, places: (got ?? []).map((p) => ({ ...p, km: haversineKm(at, p), bookingUrl: hotelLink(p.name, full, q) })), cityUrl: hotelLink('', full, q),
+    links: stayLinks(full, q), nearTown: !got?.length && town && town.id !== at.id ? { id: town.id, name: town.name, km: Math.round(haversineKm(at, town)) } : undefined }
 }
 
 export const flightSearchSchema = z.object({

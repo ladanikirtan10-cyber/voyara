@@ -2,7 +2,7 @@ import { cached } from '../cache'
 import { AppError } from '../errors'
 import { getJson } from '../http'
 import { haversineKm } from '../geo'
-import type { LatLng, Place } from '../types'
+import type { LatLng, Place, Stays } from '../types'
 import { type ThemeId, THEMES } from '../themes'
 import type { Signals } from '../environments'
 
@@ -24,14 +24,22 @@ async function overpass(q: string) {
 const CATEGORY: [RegExp, string, number][] = [
   [/museum|gallery/, 'museum', 120], [/zoo|theme_park|aquarium/, 'family', 210], [/viewpoint/, 'scenic', 45],
   [/castle|ruins|archaeological_site|monument|memorial|fort/, 'history', 75], [/attraction/, 'sightseeing', 75],
+  [/place_of_worship/, 'religious', 45], [/national_park|nature_reserve/, 'scenic', 180], [/beach|waterfall|hot_spring|geyser|cave_entrance|arch|garden|park|lighthouse/, 'scenic', 75],
 ]
+const STAY: [RegExp, Stays][] = [[/resort/, 'resort'], [/hostel/, 'hostel'], [/guest_house|bed_and_breakfast/, 'guesthouse'], [/apartment/, 'apartment'], [/chalet|villa/, 'villa'], [/camp|hut/, 'camp'], [/hotel|motel/, 'hotel']]
+const yes = (v?: string) => !!v && !/^(no|none)$/.test(v)
+/** Only what the map states; a missing entry means nobody recorded it, not that the hotel lacks it. */
+export const amenitiesOf = (t: Record<string, string>) => ([
+  ['Wi-Fi', yes(t.internet_access)], ['Pool', yes(t.swimming_pool) || t.leisure === 'swimming_pool'], ['Restaurant', yes(t.restaurant) || t.amenity === 'restaurant'], ['Breakfast', yes(t.breakfast)],
+  ['Air conditioning', yes(t.air_conditioning)], ['Parking', yes(t.parking)], ['Step-free', t.wheelchair === 'yes'], ['Pets welcome', yes(t.pets) || yes(t.dog)],
+] as [string, boolean][]).filter((x) => x[1]).map((x) => x[0])
 
 export function toPlace(e: any, kind: Place['kind']): Place | null {
   const t = e.tags ?? {}
   const lat = e.lat ?? e.center?.lat, lng = e.lon ?? e.center?.lon
   const name = t['name:en'] || t.name
   if (!name || lat == null) return null
-  const tag = `${t.tourism ?? ''} ${t.historic ?? ''}`
+  const tag = `${t.tourism ?? ''} ${t.historic ?? ''} ${t.amenity ?? ''} ${t.boundary ?? ''} ${t.leisure ?? ''} ${t.natural ?? ''} ${t.waterway ?? ''} ${t.man_made ?? ''}`
   const [, category, visit] = CATEGORY.find(([re]) => re.test(tag)) ?? [null, 'sightseeing', 60]
   return {
     id: `osm:${e.type}/${e.id}`, name, kind, lat, lng, source: 'OpenStreetMap (ODbL)',
@@ -40,20 +48,22 @@ export function toPlace(e: any, kind: Place['kind']): Place | null {
     website: t.website || t['contact:website'], cuisine: t.cuisine?.replaceAll(';', ', ').replaceAll('_', ' '),
     diet: Object.keys(t).filter((k) => k.startsWith('diet:') && /yes|only/.test(t[k])).map((k) => k.slice(5)).join(',') || undefined,
     stars: Number.parseInt(t.stars) || undefined,
+    stay: kind === 'hotel' ? STAY.find(([re]) => re.test(`${t.tourism ?? ''} ${t.leisure ?? ''} ${t.building ?? ''}`))?.[1] ?? 'hotel' : undefined, amenities: kind === 'hotel' ? amenitiesOf(t) : undefined,
     address: [[t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '), t['addr:city']].filter(Boolean).join(', ') || undefined,
   }
 }
 
+const STAYS = ['hotel', 'motel', 'hostel', 'guest_house', 'apartment', 'chalet', 'resort', 'alpine_hut']
 const FILTERS: Record<Place['kind'], (a: string) => string> = {
   sight: (a) => `nwr["tourism"~"^(attraction|museum|gallery|viewpoint|zoo|theme_park|aquarium)$"]["wikidata"]${a};nwr["historic"~"^(castle|ruins|archaeological_site|monument|fort)$"]["wikidata"]${a};`,
   restaurant: (a) => `nwr["amenity"="restaurant"]["name"]${a};`,
-  hotel: (a) => `nwr["tourism"="hotel"]["name"]${a};`,
+  hotel: (a) => `nwr["tourism"~"^(${STAYS.join('|')})$"]["name"]${a};nwr["leisure"="resort"]["name"]${a};`,
 }
 
 const SQL: Record<Place['kind'], string> = {
   sight: `(tags->>'tourism' IN ('attraction','museum','gallery','viewpoint','zoo','theme_park','aquarium') OR tags->>'historic' IN ('castle','ruins','archaeological_site','monument','fort')) AND tags ? 'wikidata'`,
   restaurant: `tags->>'amenity'='restaurant'`,
-  hotel: `tags->>'tourism'='hotel'`,
+  hotel: `(tags->>'tourism' IN (${STAYS.map((x) => `'${x}'`).join(',')}) OR tags->>'leisure'='resort')`,
 }
 const OSM_TYPE: Record<string, string> = { N: 'node', W: 'way', R: 'relation' }
 
@@ -73,7 +83,7 @@ async function sql(text: string, ms = 15_000) {
 /** The same OpenStreetMap data from Geofabrik's Postpass service, in Overpass's element shape. */
 async function postpass(at: LatLng, kind: Place['kind'] | ThemeId, radius: number) {
   const theme = THEMES[kind as ThemeId]
-  const order = theme?.order === 'ele' ? `CASE WHEN tags->>'ele' ~ '^[0-9]{1,4}([.][0-9]+)?$' THEN (tags->>'ele')::numeric ELSE 0 END DESC` : kind === 'sight' || theme?.wikidata ? '(SELECT count(*) FROM jsonb_object_keys(tags)) DESC' : `geom <-> ST_SetSRID(ST_MakePoint(${at.lng.toFixed(5)},${at.lat.toFixed(5)}),4326)`
+  const order = theme?.order === 'ele' ? `CASE WHEN tags->>'ele' ~ '^[0-9]{1,4}([.][0-9]+)?$' THEN (tags->>'ele')::numeric ELSE 0 END DESC` : kind === 'sight' || theme?.wikidata || theme?.rich ? '(SELECT count(*) FROM jsonb_object_keys(tags)) DESC' : `geom <-> ST_SetSRID(ST_MakePoint(${at.lng.toFixed(5)},${at.lat.toFixed(5)}),4326)`
   const rows = await sql(`SELECT osm_type, osm_id, tags, ST_X(ST_Centroid(geom)) AS lon, ST_Y(ST_Centroid(geom)) AS lat FROM postpass_pointpolygon WHERE ${theme ? themeSql(kind as ThemeId) : SQL[kind as Place['kind']]} AND tags ? 'name' AND geom && ST_MakeEnvelope(${boxAround(at, radius)},4326) ORDER BY ${order} LIMIT 250`)
   const elements = rows.map((r) => ({ type: OSM_TYPE[r.osm_type], id: Math.abs(r.osm_id), tags: r.tags, lat: r.lat, lon: r.lon }))
   return { elements: elements.filter((e) => haversineKm(at, { lat: e.lat, lng: e.lon }) * 1000 <= radius) }
@@ -83,12 +93,13 @@ const metres = (s?: string) => { const n = Number.parseFloat(s ?? ''); return /^
 /** Adds what a theme knows about a place. Heights are the ones mapped in OpenStreetMap, never computed. */
 export function themed(p: Place, tags: Record<string, string>, id: ThemeId): Place {
   const t = THEMES[id], elevation = metres(tags.ele)
-  return { ...p, category: t.kind ? undefined : t.category, visitMinutes: t.viewOnly || t.kind ? undefined : t.visit, elevation, viewOnly: t.viewOnly, what: tags.natural === 'volcano' ? 'Volcano' : t.one }
+  const minor = id === 'more' && !tags.wikidata && !tags.wikipedia && !tags.tourism && !tags.natural && !tags.waterway && (/^(park|garden)$/.test(tags.leisure ?? '') || !!tags.amenity || /^(memorial|monument|church)$/.test(tags.historic ?? '')) || undefined
+  return { ...p, minor, category: t.kind ? undefined : t.category ?? p.category, visitMinutes: t.viewOnly || t.kind ? undefined : t.visit ?? p.visitMinutes, elevation, viewOnly: t.viewOnly, what: tags.natural === 'volcano' ? 'Volcano' : t.one }
 }
 
 export async function nearby(at: LatLng, kind: Place['kind'] | ThemeId, radius: number, limit = 40): Promise<Place[]> {
   const theme = THEMES[kind as ThemeId]
-  const key = `osm:${kind}:${at.lat.toFixed(3)},${at.lng.toFixed(3)}:${radius}`
+  const key = `osm${kind === 'hotel' || kind === 'more' ? '3' : ''}:${kind}:${at.lat.toFixed(3)},${at.lng.toFixed(3)}:${radius}`
   const { value } = await cached(key, 7 * 86400, async () => {
     const around = `(around:${radius},${at.lat},${at.lng})`
     const q = `[out:json][timeout:20];(${theme ? themeFilter(kind as ThemeId, around) : FILTERS[kind as Place['kind']](around)});out center tags 250;`
@@ -103,7 +114,7 @@ export async function nearby(at: LatLng, kind: Place['kind'] | ThemeId, radius: 
       .map((x) => x.p)
   })
   if (theme?.order === 'ele') return [...value].sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0)).slice(0, limit)
-  return kind === 'sight' || theme?.wikidata ? value.slice(0, limit) : [...value].sort((a, b) => haversineKm(at, a) - haversineKm(at, b)).slice(0, limit)
+  return kind === 'sight' || theme?.wikidata || theme?.rich ? value.slice(0, limit) : [...value].sort((a, b) => haversineKm(at, a) - haversineKm(at, b)).slice(0, limit)
 }
 
 /** Counts of what is mapped around a place; `classify` turns them into characteristics. */

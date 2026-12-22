@@ -1,8 +1,8 @@
 import type { Env } from './environments'
 
 /** Kinds of place each environment is known for, defined once for both OpenStreetMap services. */
-export type ThemeId = 'beach' | 'island' | 'resort' | 'peak' | 'cablecar' | 'station' | 'village' | 'viewpoint' | 'lake' | 'park' | 'shopping' | 'museum' | 'worship' | 'monument' | 'waterfall' | 'reserve' | 'dune' | 'oasis' | 'camp' | 'fort'
-type Theme = { label: string; one: string; tags: [string, string[]][]; wikidata?: boolean; kind?: 'hotel'; category?: string; visit?: number; viewOnly?: boolean; order?: 'ele'; km?: number }
+export type ThemeId = 'beach' | 'island' | 'resort' | 'peak' | 'cablecar' | 'station' | 'village' | 'viewpoint' | 'lake' | 'park' | 'shopping' | 'museum' | 'worship' | 'monument' | 'waterfall' | 'reserve' | 'dune' | 'oasis' | 'camp' | 'fort' | 'more'
+type Theme = { label: string; one: string; tags: [string, string[]][]; wikidata?: boolean; kind?: 'hotel'; category?: string; visit?: number; viewOnly?: boolean; order?: 'ele'; rich?: boolean; km?: number }
 export const THEMES: Record<ThemeId, Theme> = {
   beach: { label: 'Beaches', one: 'Beach', tags: [['natural', ['beach']]], category: 'scenic', visit: 120 },
   island: { label: 'Islands', one: 'Island', tags: [['place', ['island', 'islet']]], category: 'scenic', visit: 180, km: 25 },
@@ -23,6 +23,8 @@ export const THEMES: Record<ThemeId, Theme> = {
   dune: { label: 'Dunes', one: 'Dunes', tags: [['natural', ['dune', 'sand', 'desert']]], category: 'scenic', visit: 120, km: 25 },
   oasis: { label: 'Oases and springs', one: 'Water in the desert', tags: [['natural', ['oasis', 'spring']], ['water', ['oasis']]], category: 'scenic', visit: 60, km: 25 },
   camp: { label: 'Desert camps', one: 'Camp', tags: [['tourism', ['camp_site', 'camp_pitch', 'wilderness_hut']]], kind: 'hotel', km: 25 },
+  // For villages and remote areas, where few places have a Wikidata entry: anything worth a visit that has a name.
+  more: { label: 'Everything named', one: 'Place', rich: true, km: 25, tags: [['tourism', ['attraction', 'museum', 'gallery', 'viewpoint', 'zoo', 'aquarium', 'theme_park']], ['historic', ['castle', 'ruins', 'archaeological_site', 'monument', 'memorial', 'fort', 'church', 'monastery', 'lighthouse']], ['natural', ['beach', 'cave_entrance', 'hot_spring', 'geyser', 'arch']], ['waterway', ['waterfall']], ['leisure', ['nature_reserve', 'park', 'garden']], ['boundary', ['national_park']], ['amenity', ['place_of_worship']], ['man_made', ['lighthouse']]] },
   fort: { label: 'Forts', one: 'Fort', tags: [['historic', ['fort', 'castle', 'kasbah']]], category: 'history', visit: 90, km: 25 },
 }
 const BY_ENV: Record<Env, ThemeId[]> = {

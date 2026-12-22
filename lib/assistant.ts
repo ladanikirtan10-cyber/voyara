@@ -3,7 +3,9 @@ import { CATEGORIES } from './budget'
 import { query } from './db'
 import { friendly, respond, type Turn } from './companion'
 import { AppError } from './errors'
-import { city, findCity, search, searchAirports } from './geo'
+import { country, searchAirports } from './geo'
+import { find, place } from './places'
+import { onePlace } from './reader'
 import { getJson } from './http'
 import { nearby } from './providers/osm'
 import { route } from './providers/routing'
@@ -27,7 +29,7 @@ export const digest = (t: Trip) => ({
 const trip = async (c: Ctx, a: z.infer<typeof actionSchema>) => { const t = await act(c.userId, need(c), a); c.changed = true; return digest(t) }
 
 export const TOOLS: Record<string, Tool> = {
-  find_destination: { description: 'Look up countries, cities and landmarks by name. Returns ids needed by other tools.', schema: z.object({ query: z.string() }), run: async (a) => search(a.query) },
+  find_destination: { description: 'Look up any place on Earth by name: country, region, town, village, island, park or landmark. If certain is false, ask the traveller which match they mean. Returns ids needed by other tools.', schema: z.object({ query: z.string() }), run: async (a) => { const r = await find(a.query); return { certain: r.sure, matches: r.hits.map(({ type, id, name, detail, lat, lng }) => ({ type, id, name, detail, lat, lng })) } } },
   create_trip: {
     description: 'Create a complete trip and itinerary. Ask for missing dates or traveller counts first. interests must use: museum, history, scenic, religious, architecture, shopping, family, sightseeing.',
     schema: z.object({
@@ -37,7 +39,8 @@ export const TOOLS: Record<string, Tool> = {
       transport: z.enum(['public', 'taxi', 'car']), originCity: z.string().nullable(),
     }),
     run: async (a, c) => {
-      const stops = a.stops.map((s: any) => { const x = findCity(s.city, s.countryCode); if (!x) throw new AppError('invalid', `City not found: ${s.city}`); return { cityId: x.id, nights: s.nights } })
+      const stops: { cityId: number; nights: number }[] = []
+      for (const s of a.stops) { const x = await onePlace(`${s.city}, ${country(s.countryCode)?.name ?? s.countryCode}`); if (!x?.id) throw new AppError('invalid', `Place not found: ${s.city}`); stops.push({ cityId: x.id, nights: s.nights }) }
       const originAirport = a.originCity ? searchAirports(a.originCity, 1)[0]?.iata : undefined
       const r = await createTrip(c.userId, { ...a, stops, budget: a.budget ?? undefined, originCity: a.originCity ?? undefined, originAirport }, a.title)
       c.tripId = r.id; c.changed = true
@@ -50,7 +53,7 @@ export const TOOLS: Record<string, Tool> = {
   remove_place: { description: 'Remove an attraction or restaurant by its bracketed id.', schema: z.object({ placeId: z.string() }), run: (a, c) => trip(c, { type: 'removePlace', ...a }) },
   search_places: {
     description: 'Real attractions, restaurants or hotels (no prices) near a city, from OpenStreetMap.', schema: z.object({ cityId: z.number().int(), kind: z.enum(['sight', 'restaurant', 'hotel']) }),
-    run: async (a, c) => { const x = city(a.cityId); if (!x) throw new AppError('invalid', 'Unknown city.'); const r = await nearby(x, a.kind, 8000, 25); r.forEach((p) => c.found.set(p.id, p)); return r },
+    run: async (a, c) => { const x = await place(a.cityId); if (!x) throw new AppError('invalid', 'Unknown place.'); const r = await nearby(x, a.kind, 8000, 25); r.forEach((p) => c.found.set(p.id, p)); return r },
   },
   add_place: {
     description: 'Add a place returned by search_places in this conversation turn.', schema: z.object({ placeId: z.string() }),

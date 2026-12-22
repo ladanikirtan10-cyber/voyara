@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   user_id uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE, data jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS destinations (code char(2) PRIMARY KEY, name text NOT NULL);
 CREATE TABLE IF NOT EXISTS cities (
-  id integer PRIMARY KEY, country_code char(2) NOT NULL REFERENCES destinations, name text NOT NULL,
+  id bigint PRIMARY KEY, country_code char(2) NOT NULL REFERENCES destinations, name text NOT NULL,
   lat double precision NOT NULL, lng double precision NOT NULL);
 CREATE TABLE IF NOT EXISTS landmarks (
   id text PRIMARY KEY, name text NOT NULL, lat double precision NOT NULL, lng double precision NOT NULL,
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS trips (
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS itinerary_days (
   trip_id uuid NOT NULL REFERENCES trips ON DELETE CASCADE, idx integer NOT NULL, date date NOT NULL,
-  city_id integer NOT NULL, city_name text NOT NULL, kind text NOT NULL, PRIMARY KEY (trip_id, idx));
+  city_id bigint NOT NULL, city_name text NOT NULL, kind text NOT NULL, PRIMARY KEY (trip_id, idx));
 CREATE TABLE IF NOT EXISTS activities (
   trip_id uuid NOT NULL, day_idx integer NOT NULL, position integer NOT NULL, data jsonb NOT NULL,
   PRIMARY KEY (trip_id, day_idx, position),
@@ -56,6 +56,12 @@ CREATE TABLE IF NOT EXISTS ai_messages (
   role text NOT NULL, content text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS provider_cache (
   key text PRIMARY KEY, value jsonb NOT NULL, fetched_at timestamptz NOT NULL, expires_at timestamptz NOT NULL);
+DO $$ BEGIN -- places outside the built-in city list have ids beyond 32 bits
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'cities' AND column_name = 'id' AND data_type = 'integer') THEN
+    ALTER TABLE cities ALTER COLUMN id TYPE bigint;
+    ALTER TABLE itinerary_days ALTER COLUMN city_id TYPE bigint;
+  END IF;
+END $$;
 `
 
 /** False on hosts without a lasting disk (Vercel) until a Postgres database is connected. */

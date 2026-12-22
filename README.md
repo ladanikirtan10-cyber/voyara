@@ -22,9 +22,11 @@ On Vercel, add a Postgres database to the project (Storage tab, for example Neon
 | Companion | Built-in: understands trip requests and edits by rule (`lib/parse.ts`, `lib/companion.ts`), not open conversation | `OPENAI_API_KEY` + `OPENAI_MODEL`: a language model |
 | Walking routes | OSRM foot routing by FOSSGIS | `GOOGLE_ROUTES_API_KEY` |
 | Public transport | Link to Google Maps for each leg | `GOOGLE_ROUTES_API_KEY`: times inside the app |
-| 3D | Real terrain with OSM building heights | `GOOGLE_MAP_TILES_BROWSER_KEY`: photorealistic tiles |
+| 3D | Real terrain, OSM building heights, satellite imagery everywhere and government aerial photographs in Austria, Switzerland, France, Spain, the Netherlands, Japan and the United States (`lib/aerial.ts`) | `GOOGLE_MAP_TILES_BROWSER_KEY` or `CESIUM_ION_TOKEN`: Google's photorealistic 3D cities |
 
 Amadeus closed its self-service APIs in July 2026, so it is not used. The Google tiles key reaches the browser by design: restrict it by referrer and to the Map Tiles API.
+
+Any place on Earth can be planned: `lib/places.ts` searches the built-in list, GeoNames (through Open-Meteo), OpenStreetMap (Nominatim, submitted searches only) and Wikivoyage, with Wikipedia as the backup for regions. It asks when a name fits several places. A country or region becomes towns to stay in; sights with no road to them are left out unless the traveller picks them.
 
 Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Postpass, Overpass, OSRM driving and walking, OpenFreeMap), Open-Meteo, Frankfurter, EOX Sentinel-2, AWS Terrain Tiles.
 
@@ -47,9 +49,9 @@ Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Postpass, Overpass, OS
 
 Every destination opens in one of six environments: coast, mountain, urban, heritage, nature or desert. Each uses the same real data (AWS terrain, Sentinel-2 imagery, OpenStreetMap geometry through OpenFreeMap) and changes the light, colours, drawn features and the kinds of place offered. Heights are never exaggerated and no geography is invented.
 
-- `lib/environments.ts`: 26 listed destinations with real coordinates, cameras and characteristics, plus `classify()`, which works out the characteristics of any other place from counts measured in OpenStreetMap (`/api/environment`). The first characteristic picks the environment; the others add their own places to look for.
+- `lib/environments.ts`: 27 listed destinations with real coordinates, cameras and characteristics, plus `classify()`, which works out the characteristics of any other place from counts measured in OpenStreetMap (`/api/environment`). The first characteristic picks the environment; the others add their own places to look for.
 - `lib/scenes.ts`: how each environment is drawn. `lib/themes.ts`: beaches, peaks, cable cars, dunes and so on, as OpenStreetMap tags.
 - `components/MapView.tsx`: the one map used everywhere. Only the open destination's tiles load, with coarser tiles towards the horizon, a lower pixel ratio and smaller cache on phones, and full clean-up on leaving. Without WebGL it falls back to the standard OpenStreetMap map.
 - Places reached only by a multi-day trek have a visit time of 0 in `lib/landmarks.ts`: they can be explored but never scheduled.
-- Photorealistic city meshes need `GOOGLE_MAP_TILES_BROWSER_KEY` (Google Map Tiles API, billing account required). Without it the app uses mapped building heights and says so.
+- Photorealistic city meshes need `GOOGLE_MAP_TILES_BROWSER_KEY` (Google Map Tiles API, billing account required) or `CESIUM_ION_TOKEN` (free Community plan, non-commercial, monthly limit). The integration has not been run against either live service. Without it the app uses mapped building heights and says so.
 - Satellite imagery is the 2016 cloudless mosaic at about 10 m, so newer reclaimed land or buildings may be missing from it.

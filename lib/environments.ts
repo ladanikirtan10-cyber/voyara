@@ -41,6 +41,7 @@ kyoto|Kyoto|JP|Kyoto|Higashiyama|34.9980|135.7780|14.4|62|40|50|Historical,Cultu
 rome|Rome|IT|Rome|the ancient centre|41.8925|12.4880|15|62|-30|40|Historical,Cultural,Urban|Rome
 istanbul|Istanbul|TR|Istanbul|the historic peninsula|41.0100|28.9780|14.7|63|20|50|Historical,Cultural,Urban|Istanbul
 jaipur|Jaipur|IN|Jaipur|the walled city|26.9245|75.8260|14.7|62|-15|40|Historical,Cultural|Jaipur
+cappadocia|Cappadocia|TR|Göreme|Göreme and the fairy chimneys|38.6490|34.8400|13.3|66|-30|60|Nature,Historical,Cultural|Cappadocia
 amazon|Amazon|BR|Manaus|the Meeting of Waters near Manaus|-3.1300|-59.9300|11.6|56|0|120|Nature,Wildlife|Amazon_rainforest
 iceland|Iceland|IS|Selfoss|Skógafoss and Eyjafjallajökull|63.5650|-19.5500|12.2|70|-20|320|Nature,Coastal|Iceland
 kenya|Kenya|KE|Narok|the Maasai Mara|-1.4500|35.1100|11.8|66|30|330|Wildlife,Nature|Kenya

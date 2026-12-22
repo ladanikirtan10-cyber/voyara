@@ -2,6 +2,7 @@
 import * as maplibregl from 'maplibre-gl'
 import type { StyleSpecification } from 'maplibre-gl'
 import { useEffect, useRef, useState } from 'react'
+import { AERIAL } from '@/lib/aerial'
 import { api, reducedMotion } from '@/lib/client'
 import type { Env } from '@/lib/environments'
 import { type Scene, SCENES } from '@/lib/scenes'
@@ -12,6 +13,7 @@ type Props = {
   center: LatLng; zoom?: number; pitch?: number; bearing?: number; arrive?: boolean // arrive = continue the descent from the globe
   pins?: Pin[]; selected?: string | null; onSelect?: (id: string) => void; line?: [number, number][]; fit?: boolean; className?: string
   flat?: boolean // the planner's conventional map: no 3D switch
+  country?: string // adds that country's own aerial photographs, where it publishes them
   env?: Env // which 3D environment to draw; undefined while the place is still being measured
   onMove?: (at: LatLng, km: number) => void // where the traveller has moved to, and roughly how wide the view is
 }
@@ -76,19 +78,24 @@ const STYLE: StyleSpecification = {
 const OPTIONAL: Record<Scene['show'][number], string[]> = { trails: ['trails'], lifts: ['lifts-case', 'lifts'], transit: ['transit'], parks: ['parks', 'parks-edge'], peaks: ['label-peaks'], reefs: ['reefs', 'reefs-edge'], ferries: ['ferries'], lots: ['road-case'] }
 
 /** Paints a scene over the running map; MapLibre fades the colours, so nothing jumps. */
-function paint(m: maplibregl.Map, s: Scene, sat: boolean, env?: Env) {
+function paint(m: maplibregl.Map, s: Scene, sat: boolean, env?: Env, country?: string) {
   const set = (l: string, p: string, val: any) => m.setPaintProperty(l, p as any, val)
   const show = (l: string, on: boolean) => m.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none')
   set('bg', 'background-color', sat ? s.behind : s.land)
   set('cover', 'fill-color', ['match', ['get', 'class'], 'wood', s.wood, 'sand', s.sand, 'rock', s.rock, 'ice', s.ice, ['grass', 'farmland'], s.grass, 'wetland', s.wood, s.land])
   show('sat', sat); show('cover', !sat)
+  const photo = sat && !!m.getLayer('aerial')
+  if (m.getLayer('aerial')) show('aerial', sat)
+  // Over sharp photographs the mapped shapes turn to glass, so real roofs and streets stay visible. In cities of towers
+  // that only blurs the view, so there they stay solid.
+  set('buildings', 'fill-extrusion-opacity', photo && !AERIAL[country!]?.solid ? 0.5 : 0.96)
   set('sat', 'raster-saturation', s.sat.saturation); set('sat', 'raster-contrast', s.sat.contrast); set('sat', 'raster-brightness-min', s.sat.min); set('sat', 'raster-brightness-max', s.sat.max)
   set('water', 'fill-color', s.water); set('water', 'fill-opacity', sat ? s.waterOverSat : 1); set('waterway', 'line-color', s.water)
   set('hills', 'hillshade-shadow-color', s.relief.shadow); set('hills', 'hillshade-highlight-color', s.relief.highlight); set('hills', 'hillshade-exaggeration', s.relief.strength)
-  set('parks', 'fill-color', s.park); set('parks', 'fill-opacity', sat ? 0.12 : 0.5)
+  set('parks', 'fill-color', s.park); set('parks', 'fill-opacity', photo ? 0 : sat ? 0.12 : 0.5)
   set('buildings', 'fill-extrusion-color', ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 5], 0, s.building[0], 40, s.building[1], 150, s.building[2], 400, s.building[3]])
   set('trails', 'line-color', env === 'heritage' ? '#a8611c' : '#f2c230')
-  set('roads', 'line-opacity', sat ? 0.6 : 1); set('road-case', 'line-opacity', sat ? 0 : 1)
+  set('roads', 'line-opacity', photo ? 0.3 : sat ? 0.6 : 1); set('road-case', 'line-opacity', sat ? 0 : 1)
   for (const [k, ids] of Object.entries(OPTIONAL)) for (const id of ids) show(id, s.show.includes(k as any) || (k === 'lots' && !sat))
   show('rail', true)
   m.setSky({ 'sky-color': s.light.sky, 'horizon-color': s.light.horizon, 'fog-color': s.light.fog, 'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.6, 'fog-ground-blend': s.light.ground, 'atmosphere-blend': z(0, 1, 6, 0.7, 12, 0) })
@@ -108,7 +115,7 @@ export default function MapView(p: Props) {
   const pinRef = useRef(new Map<string, maplibregl.Marker>())
   const cb = useRef(p); cb.current = p
   const zoom = p.zoom ?? 13
-  const sat = ground ?? (solid && scene.base === 'satellite')
+  const sat = ground ?? (solid && (scene.base === 'satellite' || (!!p.country && p.country in AERIAL)))
 
   useEffect(() => {
     let m: maplibregl.Map
@@ -122,7 +129,7 @@ export default function MapView(p: Props) {
       if (jump) m.once('load', () => m.flyTo({ center: [p.center.lng, p.center.lat], zoom, pitch: p.pitch ?? 0, bearing: p.bearing ?? 0, duration: 6000, curve: 1.3, essential: true }))
     } catch { return setFailed(true) }
     // Coarser tiles towards the horizon: a tilted view would otherwise load hundreds.
-    m.on('style.load', () => { m.setSourceTileLodParams(small ? 6 : 8, small ? 2 : 3); setReady(true) })
+    m.on('style.load', () => { m.setSourceTileLodParams(small ? 6 : 8, small ? 2 : 3); const a = !p.flat && p.country ? AERIAL[p.country] : undefined; if (a) { m.addSource('aerial', a.source); m.addLayer({ id: 'aerial', type: 'raster', source: 'aerial', minzoom: 11.5, paint: { 'raster-opacity': z(11.5, 0, 12.5, 1), 'raster-fade-duration': 500 } }, 'parks') } setReady(true) })
     m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
     m.addControl(new maplibregl.ScaleControl(), 'bottom-left')
     // Credits stay one tap away instead of covering a phone-sized map.
@@ -148,7 +155,7 @@ export default function MapView(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.center.lat, p.center.lng])
 
-  useEffect(() => { if (map.current && ready) paint(map.current, scene, sat, p.env) }, [scene, sat, ready, p.env])
+  useEffect(() => { if (map.current && ready) paint(map.current, scene, sat, p.env, p.country) }, [scene, sat, ready, p.env])
 
   const first = useRef(true)
   useEffect(() => {

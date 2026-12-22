@@ -1,5 +1,6 @@
 export type LatLng = { lat: number; lng: number }
 
+export type Stays = 'hotel' | 'resort' | 'hostel' | 'guesthouse' | 'apartment' | 'villa' | 'camp'
 export type Place = LatLng & {
   id: string // provider id: "lm:<slug>", "osm:node/123", "wiki:123"
   name: string
@@ -15,11 +16,20 @@ export type Place = LatLng & {
   visitMinutes?: number // editorial planning estimate
   elevation?: number // metres, as tagged by the source
   what?: string // plain description for lists, e.g. "Beach"
+  stay?: Stays // for accommodation, as tagged by the source
+  amenities?: string[]; minor?: boolean // a square, memorial or place of worship with no article: worth a stop, not a journey
   viewOnly?: boolean // can be explored but not scheduled as a visit
   source: string
 }
 
-export type City = LatLng & { id: number; name: string; country: string; population: number }
+/** Anywhere a trip can stay. Positive ids are GeoNames; negative ones carry an OpenStreetMap or Wikivoyage id (see places.ts). */
+export type City = LatLng & {
+  id: number; name: string; country: string; population: number
+  kind?: string // "village", "island", "national park"; absent for towns in the built-in list
+  region?: string // state or province
+  km?: number // rough distance from the centre to the edge
+  guide?: string // exact Wikivoyage title, when that is where the place came from
+}
 
 export type Pace = 'relaxed' | 'balanced' | 'packed'
 export type Style = 'budget' | 'premium' | 'luxury'
@@ -44,6 +54,9 @@ export type TripConfig = {
   dayPace: Record<string, Pace> // day index -> override
 }
 
+/** `no road`: the router knows no road between the two, so the distance is a straight line and the time is not a drive. */
+export type Basis = 'routed' | 'straight-line estimate' | 'no road'
+
 export type Activity = {
   slot: 'morning' | 'afternoon' | 'evening'
   type: 'sight' | 'meal' | 'transfer' | 'rest'
@@ -51,7 +64,7 @@ export type Activity = {
   start: string // HH:MM
   minutes: number
   place?: Place
-  travel?: { km: number; minutes: number; basis: 'routed' | 'straight-line estimate' }
+  travel?: { km: number; minutes: number; basis: Basis }
   note?: string
 }
 

@@ -79,6 +79,8 @@ nijo-castle|Nijō Castle|Nijō_Castle|JP|Kyoto|35.0142|135.7475|history|90|1000|
 hagia-sophia|Hagia Sophia|Hagia_Sophia|TR|Istanbul|41.0083|28.9800|religious|90|800|58
 topkapi-palace|Topkapı Palace|Topkapı_Palace|TR|Istanbul|41.0130|28.9840|history|180|1200|58
 blue-mosque|Blue Mosque|Blue_Mosque,_Istanbul|TR|Istanbul|41.0053|28.9769|religious|60|800|58
+goreme-open-air-museum|Göreme Open Air Museum|Churches_of_Göreme|TR|Göreme|38.6391|34.8456|history|120|900|60
+derinkuyu|Derinkuyu Underground City|Derinkuyu_underground_city|TR|Göreme|38.3736|34.7351|history|90|700|55
 grand-bazaar|Grand Bazaar|Grand_Bazaar,_Istanbul|TR|Istanbul|41.0106|28.9679|shopping|120|800|55
 hawa-mahal|Hawa Mahal|Hawa_Mahal|IN|Jaipur|26.9239|75.8267|architecture|60|600|58
 central-park|Central Park|Central_Park|US|New York City|40.7822|-73.9653|scenic|150|4500|58

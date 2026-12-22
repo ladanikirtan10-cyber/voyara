@@ -72,7 +72,7 @@ export default function Workspace({ id }: { id: string }) {
         <Link href={`/budget?trip=${id}`} className="text-right hover:text-sea"><span className="num block font-place text-3xl">{money(b.total, b.currency)}</span><span className={`text-sm ${b.remaining != null && b.remaining < 0 ? 'text-coral' : 'text-mist'}`}>{b.remaining != null ? (b.remaining < 0 ? `${money(-b.remaining, b.currency)} over budget` : `${money(b.remaining, b.currency)} left`) : 'so far'}{b.missing.length > 0 && `, ${b.missing.length} costs still open`}</span></Link>
       </div>
       <div className="mt-6 space-y-3">
-        {limited && <Notice><p>OpenStreetMap did not answer while this trip was built, so days hold landmarks from our index only. Add places from a city page, or build the trip again later.</p></Notice>}
+        {limited && <Notice><p>Some map data was missing or sparse while this trip was built, so a few days may be open. Add places from a stop's own page.</p></Notice>}
         {trip.unscheduled.length > 0 && <Notice><p>No room yet for {trip.unscheduled.join(', ')}. Add a day or choose a fuller pace.</p></Notice>}
         {err && <Notice error={err} />}
       </div>
@@ -96,6 +96,9 @@ export default function Workspace({ id }: { id: string }) {
           <p className="mt-2 text-sm text-mist">{route.data ? `Full day by road: ${route.data.km.toFixed(1)} km, ${duration(route.data.minutes)}. ${route.data.source}.` : route.error ? `${route.error.message} Distances in the list are straight-line estimates where marked.` : pins.length > 1 ? 'Finding the way' : ''}</p>
         </div>
       </div>
+      <section className="mt-14 border-t border-line pt-8"><h2>What this plan is based on</h2>
+        <dl className="mt-5 grid gap-x-12 gap-y-6 md:grid-cols-3">{(['verified', 'estimated', 'unavailable'] as const).map((s) => { const rows = trip.evidence.filter((e) => e.status === s); return rows.length > 0 && <div key={s}><dt className={s === 'verified' ? 'text-sea' : s === 'estimated' ? 'text-amber' : 'text-coral'}>{{ verified: 'From a named source', estimated: 'Our estimate', unavailable: 'Not available' }[s]}</dt>{rows.map((e, i) => <dd key={i} className="mt-2"><b className="font-medium">{e.what}.</b> <span className="text-mist">{e.detail}</span></dd>)}</div> })}</dl>
+      </section>
       <button className="btn fixed bottom-5 right-5 z-30" aria-expanded={chat} onClick={() => setChat(!chat)}>{chat ? 'Close companion' : 'Ask the companion'}</button>
       {chat && <aside aria-label="Companion" className="fixed inset-x-3 bottom-20 z-30 flex h-[min(34rem,70dvh)] flex-col rounded-lg border border-line bg-panel p-5 sm:left-auto sm:w-[25rem]"><Chat tripId={id} onChange={reload} /></aside>}
       {loading && <span className="sr-only" role="status">Updating</span>}

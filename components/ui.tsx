@@ -15,39 +15,58 @@ export function Notice({ error, retry, children }: { error?: ApiError | Error; r
 }
 export const Loading = ({ children = 'Loading' }: { children?: React.ReactNode }) => <p role="status" className="animate-pulse text-mist">{children}</p>
 
-export type Hit = { type: string; id: string; name: string; detail: string; href: string; lat: number; lng: number }
+export type Hit = { type: string; id: string; name: string; detail: string; href: string; lat: number; lng: number; code?: string; wide?: boolean }
 
 /** Accessible combobox over a search endpoint. */
-function Combo<T>({ label, placeholder, url, render, idOf, onPick, value, big }: { label: string; placeholder: string; url: (q: string) => string; render: (h: T) => React.ReactNode; idOf: (h: T) => string; onPick: (h: T) => string | void; value?: string; big?: boolean }) {
+function Combo<T>({ label, placeholder, url, full, render, idOf, onPick, value, big }: { label: string; placeholder: string; url: (q: string) => string; full?: (q: string) => string; render: (h: T) => React.ReactNode; idOf: (h: T) => string; onPick: (h: T) => string | void; value?: string; big?: boolean }) {
   const [q, setQ] = useState(value ?? '')
   const [hits, setHits] = useState<T[]>([])
   const [open, setOpen] = useState(false)
   const [i, setI] = useState(0)
   const [empty, setEmpty] = useState(false)
+  const [world, setWorld] = useState<{ busy?: boolean; msg?: string }>({}) // the submitted, worldwide search
+  const moved = useRef(false) // Enter takes the highlighted row only once the arrow keys have chosen one
   const id = useId(), picked = useRef(value ?? '')
   useEffect(() => { if (value !== undefined) { picked.current = value; setQ(value) } }, [value])
   useEffect(() => {
+    setWorld({})
     if (q.trim().length < 2 || q === picked.current) { setHits([]); setEmpty(false); return }
     let live = true
     const t = setTimeout(() => api(url(q)).then((r) => { if (live) { setHits(r.hits); setI(0); setEmpty(!r.hits.length); setOpen(true) } }, () => {}), 160)
     return () => { live = false; clearTimeout(t) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q])
-  const pick = (h: T) => { const t = onPick(h) ?? ''; picked.current = t; setQ(t); setOpen(false); setHits([]) }
+  const now = useRef(q); now.current = q
+  const everywhere = async () => {
+    if (!full || q.trim().length < 2) return
+    const asked = q
+    setWorld({ busy: true }); setOpen(true)
+    try {
+      const r = await api(full(asked))
+      if (now.current !== asked) return
+      if (r.sure) return pick(r.hits[0])
+      setHits(r.hits); setI(0); setEmpty(false)
+      setWorld({ msg: r.hits.length ? `Which one do you mean?${r.down.length ? ` (${r.down.join(' and ')} did not answer, so this list may be incomplete.)` : ''}` : r.down.length ? `${r.down.join(' and ')} did not answer. Try again in a minute.` : 'No place on Earth matches that. Check the spelling, or add the country after a comma.' })
+    } catch (e) { setWorld({ msg: (e as Error).message }) }
+  }
+  const pick = (h: T) => { const t = onPick(h) ?? ''; picked.current = t; setQ(t); setOpen(false); setHits([]); setWorld({}) }
   return (
     <div className="relative">
       <input className={`input ${big ? 'h-14 text-lg' : ''}`} role="combobox" aria-label={label} aria-expanded={open && !!hits.length} aria-controls={id} aria-activedescendant={hits[i] ? `${id}-${i}` : undefined} autoComplete="off" placeholder={placeholder} value={q}
-        onChange={(e) => setQ(e.target.value)} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={(e) => { moved.current = false; setQ(e.target.value) }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => Math.min(x + 1, hits.length - 1)) }
-          else if (e.key === 'ArrowUp') { e.preventDefault(); setI((x) => Math.max(x - 1, 0)) }
+          if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => (moved.current ? Math.min(x + 1, hits.length - 1) : 0)); moved.current = true }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); moved.current = true; setI((x) => Math.max(x - 1, 0)) }
+          else if (e.key === 'Enter' && full && q !== picked.current && !world.msg && !moved.current) { e.preventDefault(); everywhere() }
           else if (e.key === 'Enter' && hits[i]) { e.preventDefault(); pick(hits[i]) }
           else if (e.key === 'Escape') setOpen(false)
         }} />
-      {open && (hits.length > 0 || empty) && (
+      {open && (hits.length > 0 || empty || world.busy || world.msg) && (
         <ul id={id} role="listbox" className="absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded-md border border-line bg-panel py-1">
+          {world.msg && <li role="presentation" className="px-3 py-2 text-sm text-mist">{world.msg}</li>}
           {hits.map((h, k) => <li key={idOf(h)} id={`${id}-${k}`} role="option" aria-selected={k === i} onMouseDown={(e) => { e.preventDefault(); pick(h) }} onMouseEnter={() => setI(k)} className={`cursor-pointer px-3 py-2 ${k === i ? 'bg-tint' : ''}`}>{render(h)}</li>)}
-          {empty && <li className="px-3 py-2 text-mist">No match. Check the spelling or try a nearby city.</li>}
+          {empty && !full && <li className="px-3 py-2 text-mist">No match. Check the spelling or try a nearby city.</li>}
+          {full && !world.msg && <li role="presentation" className="border-t border-line px-3 py-2.5">{world.busy ? <span className="animate-pulse text-mist">Searching the whole world</span> : <button type="button" className="link text-left" onMouseDown={(e) => { e.preventDefault(); everywhere() }}>Search the whole world for “{q.trim()}”</button>}</li>}
         </ul>
       )}
     </div>
@@ -55,12 +74,12 @@ function Combo<T>({ label, placeholder, url, render, idOf, onPick, value, big }:
 }
 
 export const PlaceSearch = ({ onPick, big }: { onPick: (h: Hit) => void; big?: boolean }) => (
-  <Combo<Hit> big={big} label="Search countries, cities and landmarks" placeholder="Search a country, city or landmark" url={(q) => `/api/search?q=${encodeURIComponent(q)}`} idOf={(h) => h.type + h.id} onPick={(h) => { onPick(h); return h.name }}
-    render={(h) => <span className="flex justify-between gap-4"><span>{h.name}</span><span className="text-sm text-mist">{h.type === 'country' ? h.detail : `${h.type}, ${h.detail}`}</span></span>} />
+  <Combo<Hit> big={big} label="Search any place on Earth" placeholder="Any country, town, island or landmark" url={(q) => `/api/search?q=${encodeURIComponent(q)}`} full={(q) => `/api/search?full=1&q=${encodeURIComponent(q)}`} idOf={(h) => h.type + h.id} onPick={(h) => { onPick(h); return h.name }}
+    render={(h) => <span className="flex justify-between gap-4"><span>{h.name}</span><span className="text-right text-sm text-mist">{h.type === 'country' || h.type === 'place' ? h.detail : `${h.type}, ${h.detail}`}</span></span>} />
 )
 export const CitySearch = ({ value, onPick, clear }: { value?: string; onPick: (h: Hit) => void; clear?: boolean }) => (
-  <Combo<Hit> value={value} label="City" placeholder="City" url={(q) => `/api/search?q=${encodeURIComponent(q)}&only=city`} idOf={(h) => h.id} onPick={(h) => { onPick(h); return clear ? '' : h.name }}
-    render={(h) => <span className="flex justify-between gap-4"><span>{h.name}</span><span className="text-sm text-mist">{h.detail}</span></span>} />
+  <Combo<Hit> value={value} label="Destination" placeholder="Any country, town, village, island or region" url={(q) => `/api/search?q=${encodeURIComponent(q)}`} full={(q) => `/api/search?full=1&q=${encodeURIComponent(q)}`} idOf={(h) => h.type + h.id} onPick={(h) => { onPick(h); return clear ? '' : h.name }}
+    render={(h) => <span className="flex justify-between gap-4"><span>{h.name}</span><span className="text-right text-sm text-mist">{h.type === 'country' ? `Country, ${h.detail}` : h.type === 'landmark' ? `Landmark, ${h.detail}` : h.detail}</span></span>} />
 )
 export const AirportSearch = ({ label, value, onPick }: { label: string; value?: string; onPick: (iata: string, city: string) => void }) => (
   <Combo<any> value={value} label={label} placeholder="City or airport code" url={(q) => `/api/search?type=airport&q=${encodeURIComponent(q)}`} idOf={(h) => h.iata} onPick={(h) => { onPick(h.iata, h.city); return h.iata }}

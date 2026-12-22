@@ -44,7 +44,7 @@ export default function Home({ markers, featured, initial }: { markers: HomeMark
   const close = () => { setSel(null); setFocus(sel && { lat: sel.lat, lng: sel.lng, distance: 2.9, key: 'out' + Date.now() }); history.replaceState(null, '', '/') }
 
   const onHit = (h: Hit) => {
-    if (h.type === 'country') fetch('/data/countries.json').then((r) => r.json()).then((cs: any[]) => { const c = cs.find((x) => x[1] === h.id); if (c) openCountry({ code: c[1], name: c[2], lat: c[3], lng: c[4], area: c[5] }) })
+    if (h.type === 'country') fetch('/data/countries.json').then((r) => r.json()).then((cs: any[]) => { const c = cs.find((x) => x[1] === h.id); if (c) openCountry({ code: c[1], name: c[2], lat: c[3], lng: c[4], area: c[5] }); else router.push(h.href) })
     else descend(h, h.href)
   }
   const shown = useMemo(() => (sel ? markers.filter((m) => m.country === sel.code) : markers), [markers, sel])

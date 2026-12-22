@@ -7,6 +7,16 @@ export function hotelLink(name: string, city: string, q: Party) {
   return `https://www.booking.com/searchresults.html?${p}`
 }
 
+/** Other places to look when the map lists nothing, or for homes and rooms it rarely covers. */
+export function stayLinks(city: string, q: Party) {
+  const guests = String(q.adults), kids = String(q.childrenAges.length)
+  return [
+    { name: 'Booking.com', url: hotelLink('', city, q) },
+    { name: 'Google Hotels', url: `https://www.google.com/travel/search?${new URLSearchParams({ q: `places to stay in ${city}` })}` },
+    { name: 'Airbnb', url: `https://www.airbnb.com/s/${encodeURIComponent(city)}/homes?${new URLSearchParams({ checkin: q.checkin, checkout: q.checkout, adults: guests, children: kids })}` },
+  ]
+}
+
 export function flightLinks(q: { from: string; to: string; depart: string; return?: string; adults: number; childrenAges: number[]; cabin: string }) {
   const kids = q.childrenAges.length, cabin = q.cabin.replace('_', ' ')
   const text = `Flights from ${q.from} to ${q.to} on ${q.depart}${q.return ? ` through ${q.return}` : ' one way'} for ${q.adults} adults${kids ? ` ${kids} children` : ''} ${cabin}`

@@ -87,6 +87,10 @@ export function computeBudget(c: TripConfig, days: Day[], sel: Selections, allow
   const km = days.flatMap((d) => d.activities).filter((x) => isRoadLeg(x)).reduce((s, x) => s + x.travel!.km, 0)
   if (km > 0 || allow.intercity_transport != null) est('intercity_transport', km * a.perKm * share, `Planning assumption: ${Math.round(km)} km at ${a.perKm} USD per person per km`)
 
+  const crossings = days.flatMap((d) => d.activities).filter((x) => x.type === 'transfer' && x.travel && !x.travel.minutes)
+  if (crossings.length && !sel.flights?.domestic && allow.domestic_flights == null && allow.intercity_transport == null)
+    add('domestic_flights', null, 'unknown', `${crossings.length} journey${crossings.length > 1 ? 's' : ''} between stops need${crossings.length > 1 ? '' : 's'} a flight or boat. Add the fare you find`, 'Flights or boats between stops')
+
   const sights = days.flatMap((d) => d.activities).filter((x) => x.type === 'sight' && x.place)
   if (allow.attractions != null) add('attractions', allow.attractions, 'user_entered', 'Your allowance')
   else if (sights.length) {
