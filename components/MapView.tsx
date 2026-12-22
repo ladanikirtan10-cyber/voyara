@@ -7,18 +7,21 @@ import { api, reducedMotion } from '@/lib/client'
 import type { Env } from '@/lib/environments'
 import { type Scene, SCENES } from '@/lib/scenes'
 import type { LatLng } from '@/lib/types'
+import { Icon, type IconName, iconSvg } from './Icon'
 
-export type Pin = { id: string; name: string; lat: number; lng: number; kind: 'sight' | 'restaurant' | 'hotel' | 'stop'; n?: number; range?: number }
+export type Pin = { id: string; name: string; lat: number; lng: number; kind: 'sight' | 'restaurant' | 'hotel' | 'stop'; n?: number; range?: number; named?: boolean } // named = worth a label on the map itself
 type Props = {
   center: LatLng; zoom?: number; pitch?: number; bearing?: number; arrive?: boolean // arrive = continue the descent from the globe
   pins?: Pin[]; selected?: string | null; onSelect?: (id: string) => void; line?: [number, number][]; fit?: boolean; className?: string
   flat?: boolean // the planner's conventional map: no 3D switch
   country?: string // adds that country's own aerial photographs, where it publishes them
   env?: Env // which 3D environment to draw; undefined while the place is still being measured
+  inset?: { right?: number; bottom?: number; lift?: number } // covered by a panel: the camera moves over, or on a phone the map ends above the sheet; lift keeps the subject above a card
   onMove?: (at: LatLng, km: number) => void // where the traveller has moved to, and roughly how wide the view is
 }
 maplibregl.setWorkerUrl('/maplibre/maplibre-gl-worker.mjs')
-const COLORS = { sight: '#0a7480', restaurant: '#b45f06', hotel: '#5b45b0', stop: '#0a7480' }
+const COLORS = { sight: '#185a91', restaurant: '#875100', hotel: '#47644f', stop: '#185a91' }
+const GLYPH: Record<Pin['kind'], IconName> = { sight: 'camera', restaurant: 'fork', hotel: 'bed', stop: 'pin' }
 
 const v = 'omt', z = (...s: any[]) => ['interpolate', ['linear'], ['zoom'], ...s] as any
 const cls = (...c: string[]) => ['in', ['get', 'class'], ['literal', c]] as any
@@ -59,20 +62,20 @@ const STYLE: StyleSpecification = {
     line('ferries', cls('ferry'), '#0c7fa0', z(8, 1, 14, 2), { 'line-dasharray': [3, 2] }, 8),
     line('lifts-case', cls('aerialway'), '#ffffff', z(10, 3, 15, 6), {}),
     line('lifts', cls('aerialway'), '#d4351c', z(10, 1.6, 15, 3.4), {}),
-    { id: 'borders', type: 'line', source: v, 'source-layer': 'boundary', filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]], paint: { 'line-color': '#54657a', 'line-opacity': 0.5, 'line-width': 1 } },
+    { id: 'borders', type: 'line', source: v, 'source-layer': 'boundary', filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]], paint: { 'line-color': '#687385', 'line-opacity': 0.5, 'line-width': 1 } },
     { id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#ffffff', 'line-width': 9 } },
-    { id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#0a7480', 'line-width': 5 } },
+    { id: 'route', type: 'line', source: 'route', layout: round, paint: { 'line-color': '#2878c8', 'line-width': 5 } },
     { id: 'buildings', type: 'fill-extrusion', source: v, 'source-layer': 'building', minzoom: 13, filter: ['!=', ['get', 'hide_3d'], true], paint: {
       'fill-extrusion-color': '#e3e6e8', 'fill-extrusion-height': z(13, 0, 14.2, ['coalesce', ['get', 'render_height'], 0]), 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0.96, 'fill-extrusion-vertical-gradient': true } },
     ...(['transportation_name', 'water_name', 'place'] as const).map((l) => ({
       id: `label-${l}`, type: 'symbol' as const, source: v, 'source-layer': l, minzoom: l === 'transportation_name' ? 14 : 2,
       layout: { 'text-field': name, 'text-font': [l === 'water_name' ? 'Noto Sans Italic' : 'Noto Sans Regular'], 'text-size': l === 'place' ? (['match', ['get', 'class'], 'country', 15, 'city', 15, 'town', 13, 12] as any) : 11, 'symbol-placement': (l === 'transportation_name' ? 'line' : 'point') as any, 'text-max-width': 8 },
-      paint: { 'text-color': '#12202f', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 },
+      paint: { 'text-color': '#20252b', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 },
     })),
     { id: 'label-peaks', type: 'symbol', source: v, 'source-layer': 'mountain_peak', minzoom: 9, filter: ['all', ['has', 'name'], ['has', 'ele'], cls('peak', 'volcano')],
       layout: { visibility: 'none', 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-max-width': 8, 'symbol-sort-key': ['-', ['to-number', ['get', 'ele'], 0]] as any,
         'text-field': ['case', ['has', 'ele'], ['concat', '▲ ', name, '\n', ['to-string', ['round', ['to-number', ['get', 'ele'], 0]]], ' m'], ['concat', '▲ ', name]] as any },
-      paint: { 'text-color': '#12202f', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } },
+      paint: { 'text-color': '#20252b', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } },
   ],
 }
 const OPTIONAL: Record<Scene['show'][number], string[]> = { trails: ['trails'], lifts: ['lifts-case', 'lifts'], transit: ['transit'], parks: ['parks', 'parks-edge'], peaks: ['label-peaks'], reefs: ['reefs', 'reefs-edge'], ferries: ['ferries'], lots: ['road-case'] }
@@ -115,6 +118,9 @@ export default function MapView(p: Props) {
   const pinRef = useRef(new Map<string, maplibregl.Marker>())
   const cb = useRef(p); cb.current = p
   const zoom = p.zoom ?? 13
+  const arriving = useRef(false)
+  const [layers, setLayers] = useState(false)
+  const pad = { top: 0, left: 0, right: p.inset?.right ?? 0, bottom: 0 } // vertical padding leaves part of the scene undrawn
   const sat = ground ?? (solid && (scene.base === 'satellite' || (!!p.country && p.country in AERIAL)))
 
   useEffect(() => {
@@ -126,11 +132,13 @@ export default function MapView(p: Props) {
         container: box.current!, style: STYLE, center: [p.center.lng, p.center.lat], zoom: jump ? 3.2 : zoom, pitch: jump ? 0 : p.pitch ?? 0, bearing: jump ? 0 : p.bearing ?? 0, maxPitch: 80,
         attributionControl: { compact: true }, pixelRatio: Math.min(devicePixelRatio, small ? 1.5 : 2), maxTileCacheZoomLevels: small ? 2 : 4, canvasContextAttributes: { antialias: !small },
       })
-      if (jump) m.once('load', () => m.flyTo({ center: [p.center.lng, p.center.lat], zoom, pitch: p.pitch ?? 0, bearing: p.bearing ?? 0, duration: 6000, curve: 1.3, essential: true }))
+      m.setPadding(pad)
+      arriving.current = !!jump
+      if (jump) m.once('load', () => { m.flyTo({ center: [p.center.lng, p.center.lat], zoom, pitch: p.pitch ?? 0, bearing: p.bearing ?? 0, duration: 6000, curve: 1.3, essential: true }); m.once('moveend', () => { arriving.current = false }) })
     } catch { return setFailed(true) }
     // Coarser tiles towards the horizon: a tilted view would otherwise load hundreds.
     m.on('style.load', () => { m.setSourceTileLodParams(small ? 6 : 8, small ? 2 : 3); const a = !p.flat && p.country ? AERIAL[p.country] : undefined; if (a) { m.addSource('aerial', a.source); m.addLayer({ id: 'aerial', type: 'raster', source: 'aerial', minzoom: 11.5, paint: { 'raster-opacity': z(11.5, 0, 12.5, 1), 'raster-fade-duration': 500 } }, 'parks') } setReady(true) })
-    m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
+    if (p.flat) m.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right')
     m.addControl(new maplibregl.ScaleControl(), 'bottom-left')
     // Credits stay one tap away instead of covering a phone-sized map.
     m.once('load', () => box.current?.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'))
@@ -148,7 +156,7 @@ export default function MapView(p: Props) {
       if (!cb.current.flat) { const h = m.getTerrain() ? m.queryTerrainElevation(c) : null; setHeight(h == null ? null : Math.round(h)) }
       cb.current.onMove?.(at, Math.abs(b.getNorth() - b.getSouth()) * 111)
     }
-    m.on('moveend', moved); m.on('idle', moved)
+    m.on('moveend', moved); m.on('idle', moved); m.on('moveend', () => tidy(m, pinRef.current)); m.on('zoom', () => tidy(m, pinRef.current))
     map.current = m
     return () => { m.remove(); map.current = null; pinRef.current.clear(); setReady(false) } // frees tiles, workers and the WebGL context
     // Created once per centre; other props are applied by the effects below.
@@ -175,6 +183,18 @@ export default function MapView(p: Props) {
     return () => { live = false }
   }, [ready, p.env, p.center.lat, p.center.lng, p.flat])
 
+  const covered = useRef(pad.right)
+  useEffect(() => { // a panel opened or closed: slide the subject into the space that is left
+    const m = map.current, now = pad.right
+    if (!m || !ready || now === covered.current) return
+    covered.current = now
+    if (now) box.current?.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show') // credits fold into their button beside a panel
+    const quick = reducedMotion()
+    if (arriving.current) m.flyTo({ center: [p.center.lng, p.center.lat], zoom, pitch: p.pitch ?? 0, bearing: p.bearing ?? 0, padding: pad, duration: 3500, essential: true })
+    else m.easeTo({ padding: pad, duration: quick ? 0 : 600 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pad.right, ready])
+
   useEffect(() => {
     const m = map.current
     if (!m || !ready) return
@@ -182,12 +202,17 @@ export default function MapView(p: Props) {
     for (const q of p.pins ?? []) {
       const el = document.createElement('button')
       el.setAttribute('aria-label', q.name); el.title = q.name
-      const on = q.id === p.selected, size = q.n ? 28 : on ? 24 : 16
-      el.style.cssText = `width:${size}px;height:${size}px;border-radius:50%;background:${COLORS[q.kind]};color:#fff;border:${on ? 4 : 2}px solid #fff;box-shadow:0 1px 5px rgb(10 25 40/.55);font:700 13px var(--font-sans);z-index:${on ? 3 : 1}`
-      if (q.n) el.textContent = String(q.n)
+      const on = q.id === p.selected, named = on || !!q.n || !!q.named
+      el.className = `pin${on ? ' on' : ''}${named ? ' named' : ''}`
+      el.dataset.label = named ? (on || q.n ? 'always' : 'room') : ''
+      el.style.setProperty('--pin', COLORS[q.kind]); el.style.zIndex = on ? '3' : named ? '2' : '1'
+      const dot = document.createElement('i'); if (q.n) dot.textContent = String(q.n); else dot.innerHTML = iconSvg(GLYPH[q.kind])
+      const text = document.createElement('span'); text.textContent = q.name
+      el.append(dot, text)
       el.onclick = (e) => { e.stopPropagation(); cb.current.onSelect?.(q.id) }
-      pinRef.current.set(q.id, new maplibregl.Marker({ element: el, opacityWhenCovered: '0.25' }).setLngLat([q.lng, q.lat]).addTo(m))
+      pinRef.current.set(q.id, new maplibregl.Marker({ element: el, anchor: 'left', offset: [-13, 0], opacityWhenCovered: '0.25' }).setLngLat([q.lng, q.lat]).addTo(m))
     }
+    tidy(m, pinRef.current)
     if (p.fit && p.pins?.length) {
       const b = new maplibregl.LngLatBounds()
       p.pins.forEach((q) => b.extend([q.lng, q.lat]))
@@ -203,7 +228,7 @@ export default function MapView(p: Props) {
     if (!q || !m || !ready || p.fit) return
     // Fly to it at a height that suits its size.
     const to = q.range ? Math.min(16.4, Math.log2((40075016 * Math.cos((q.lat * Math.PI) / 180)) / q.range) + 0.6) : Math.max(m.getZoom(), 14.5)
-    if (reducedMotion()) m.jumpTo({ center: [q.lng, q.lat], zoom: to }); else m.flyTo({ center: [q.lng, q.lat], zoom: to, curve: 1.4, maxDuration: 5000 })
+    if (reducedMotion()) m.jumpTo({ center: [q.lng, q.lat], zoom: to, padding: pad }); else m.flyTo({ center: [q.lng, q.lat], zoom: to, padding: pad, offset: [0, 30 - (p.inset?.lift ?? 0)], curve: 1.4, maxDuration: 5000 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.selected, ready])
 
@@ -221,22 +246,47 @@ export default function MapView(p: Props) {
     </div>
   )
   const legend = solid || sat ? scene.legend : []
-  return (
-    <div className={`relative ${p.className ?? ''}`} style={{ background: p.flat ? undefined : '#03060c' }}>
+  const say = status !== 'ready' && !p.flat && <p role="status" className={`float absolute left-1/2 top-24 z-10 w-max max-w-[85%] -translate-x-1/2 rounded-full! px-4 py-2 text-sm ${status === 'loading' ? 'animate-pulse' : ''}`}>
+    {status === 'loading' ? 'Loading terrain and map data' : status === 'imagery' ? 'Satellite imagery is not loading. Terrain and map data still work.' : 'Map data is not loading. Check your connection and reload.'}</p>
+  if (p.flat) return (
+    <div className={`relative overflow-hidden rounded-[20px] border border-line ${p.className ?? ''}`}>
       <div ref={box} className="absolute! inset-0" />
-      <div className="absolute left-3 top-3 z-10 flex flex-wrap gap-2">
-        {!p.flat && <div role="group" aria-label="View" className="flex rounded-md bg-paper p-1 shadow-md">{([[true, '3D'], [false, 'Map']] as const).map(([on, l]) => <button key={l} aria-pressed={solid === on} className="min-h-9 rounded px-3.5 text-sm font-semibold text-mist aria-pressed:bg-sea aria-pressed:text-white" onClick={() => { setSolid(on); setGround(null) }}>{l}</button>)}</div>}
-        <button className="btn btn-quiet btn-small h-11 bg-paper! shadow-md" onClick={() => setGround(!sat)}>{sat ? 'Hide satellite' : 'Show satellite'}</button>
-      </div>
-      {!p.flat && <div role="group" aria-label="Camera" className="absolute bottom-40 right-2.5 z-10 grid grid-cols-2 gap-px overflow-hidden rounded bg-line shadow-md">
-        {([['Rotate left', '↺', -30, 0], ['Rotate right', '↻', 30, 0], ['Tilt down towards the horizon', '⤒', 0, 12], ['Tilt up to look from above', '⤓', 0, -12]] as const).map(([l, g, b, t]) => <button key={l} title={l} aria-label={l} disabled={!solid} className="grid size-9 place-items-center bg-paper text-lg hover:bg-tint" onClick={() => turn(b, t)}>{g}</button>)}
-      </div>}
-      {!p.flat && (legend.length > 0 || height != null) && <div className="pointer-events-none absolute bottom-10 left-3 z-10 rounded-md bg-paper/95 px-3 py-2 text-sm shadow-md">
-        {height != null && solid && <p className="num">Map centre: {height.toLocaleString('en')} m above sea level</p>}
-        <ul className="hidden sm:block">{legend.map(([c, l]) => <li key={l} className="flex items-center gap-2 text-mist"><span aria-hidden className="h-1 w-5 rounded-full" style={{ background: c }} />{l}</li>)}</ul>
-      </div>}
-      {status !== 'ready' && !p.flat && <p role="status" className={`absolute left-1/2 top-16 z-10 w-max max-w-[85%] -translate-x-1/2 rounded-md bg-paper px-3 py-1.5 text-sm shadow-md ${status === 'loading' ? 'animate-pulse' : ''}`}>
-        {status === 'loading' ? 'Loading terrain and map data' : status === 'imagery' ? 'Satellite imagery is not loading. Terrain and map data still work.' : 'Map data is not loading. Check your connection and reload.'}</p>}
+      <button className="btn btn-quiet btn-small absolute left-3 top-3 z-10 border-white! shadow-(--shadow-lift)" onClick={() => setGround(!sat)}>{sat ? 'Hide satellite' : 'Show satellite'}</button>
     </div>
   )
+  const CAMERA: [string, IconName, () => void, boolean?][] = [
+    ['Rotate left', 'left', () => turn(-30, 0), true], ['Rotate right', 'right', () => turn(30, 0), true], ['Tilt towards the horizon', 'up', () => turn(0, 12), true], ['Look from above', 'down', () => turn(0, -12), true],
+    ['Zoom in', 'plus', () => map.current?.zoomIn()], ['Zoom out', 'minus', () => map.current?.zoomOut()],
+  ]
+  return (
+    <div className={`relative bg-[#dcebf8] ${p.className ?? ''}`}>
+      <div ref={box} className="absolute! inset-0" style={{ bottom: p.inset?.bottom || undefined }} />
+      <div role="group" aria-label="Map view" className="absolute right-3 top-22 z-10 grid justify-items-end gap-2 transition-[right] duration-500 md:right-[calc(var(--cover,0px)+1.25rem)] md:top-24">
+        <button className="round text-sm font-bold" aria-pressed={solid} aria-label="3D view" title={solid ? 'Switch to the flat map' : 'Switch to 3D'} onClick={() => { setSolid(!solid); setGround(null) }}>3D</button>
+        <div className="relative">
+          <button className="round" aria-expanded={layers} aria-label="Layers" title="Layers" onClick={() => setLayers(!layers)}><Icon name="layers" /></button>
+          {layers && <div className="float absolute right-13 top-0 w-60 p-4 text-sm">
+            <label className="flex items-center justify-between gap-3 font-semibold">Satellite and aerial photos<input type="checkbox" className="size-5 accent-ocean" checked={sat} onChange={() => setGround(!sat)} /></label>
+            {legend.length > 0 && <ul className="mt-3 space-y-1.5 border-t border-line pt-3">{legend.map(([c, l]) => <li key={l} className="flex items-center gap-2.5 text-mist"><span aria-hidden className="h-1 w-6 rounded-full" style={{ background: c }} />{l}</li>)}</ul>}
+          </div>}
+        </div>
+        {/* Fingers do all of this on a touch screen, so there the scene stays clear. */}
+        <div role="group" aria-label="Camera" className="float mt-1 hidden overflow-hidden rounded-full! md:grid">{CAMERA.map(([l, g, go, tilt]) => <button key={l} title={l} aria-label={l} disabled={tilt && !solid} className="grid size-11 place-items-center transition-colors enabled:hover:bg-tint enabled:hover:text-sea" onClick={go}><Icon name={g} className="size-4.5" /></button>)}</div>
+      </div>
+      {!!height && !pad.right && solid && <p className="num pointer-events-none absolute bottom-10 left-2.5 z-10 hidden rounded-full bg-white/90 px-3 py-1 text-xs lg:block">{height.toLocaleString('en')} m above sea level here</p>}
+      {say}
+    </div>
+  )
+}
+
+/** Labels give way to one another: a name shows only where it covers no other name, and its dot always stays. */
+function tidy(m: maplibregl.Map, pins: Map<string, maplibregl.Marker>) {
+  const taken: [number, number, number][] = []
+  const all = [...pins.values()].filter((k) => k.getElement().dataset.label).sort((a, b) => +(b.getElement().dataset.label === 'always') - +(a.getElement().dataset.label === 'always'))
+  for (const k of all) {
+    const el = k.getElement(), q = m.project(k.getLngLat()), wide = 44 + (el.textContent?.length ?? 0) * 7.2
+    const free = el.dataset.label === 'always' || taken.every(([x, y, w]) => q.x > x + w || q.x + wide < x || Math.abs(q.y - y) > 34)
+    el.classList.toggle('named', free)
+    if (free) taken.push([q.x, q.y, wide])
+  }
 }

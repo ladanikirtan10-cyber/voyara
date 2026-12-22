@@ -30,6 +30,16 @@ Any place on Earth can be planned: `lib/places.ts` searches the built-in list, G
 
 Keyless by default: Wikipedia, Wikivoyage, OpenStreetMap (Postpass, Overpass, OSRM driving and walking, OpenFreeMap), Open-Meteo, Frankfurter, EOX Sentinel-2, AWS Terrain Tiles.
 
+## Design
+
+White throughout: ivory and light grey surfaces, charcoal text, ocean blue for actions, sage as a second accent. Headlines are Instrument Serif and everything else is Manrope; both ship with the app. Colours, type and shared controls live in `app/globals.css`, icons in `components/Icon.tsx`.
+
+- `components/Home.tsx` and `Globe.tsx`: the daylight Earth, its photo cards, and "Spin the globe".
+- `components/Explorer.tsx`, `MapView.tsx` and `Story.tsx`: the full-screen 3D explorer, its floating panel, and the guided flight.
+- `components/Gallery.tsx`: the destination gallery, as pictures or as a list.
+
+Destination photographs come from Wikimedia Commons and are stored in `public/photos`. `lib/photos.json` holds the author, licence and source page of each, and `/credits` lists them. Adding a photograph means adding all of those; `tests/shots.test.ts` checks it.
+
 ## Rules the code enforces
 
 - Selected hotel and flight prices are read from our own record of the provider's reply, never from the browser or the model.

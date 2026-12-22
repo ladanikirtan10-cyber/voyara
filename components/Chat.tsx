@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { api, useApi } from '@/lib/client'
+import { Icon } from './Icon'
 import { Loading, Notice } from './ui'
 
 const linked = (t: string) => t.split(/(https:\/\/[^\s)]*[^\s).,])/).map((x, i) => (i % 2 ? <a key={i} className="link" href={x} target="_blank" rel="noreferrer">{new URL(x).hostname.replace(/^www\./, '')}</a> : x))
@@ -23,13 +24,13 @@ export default function Chat({ tripId, onChange }: { tripId?: string; onChange?:
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-3" aria-live="polite">
-        {!log.length && <div className="space-y-1"><p className="text-mist">{tripId ? 'Ask for any change to this trip.' : 'Ask about a destination, or describe a trip to start one: where, when, how long and who is coming.'}</p>{!first.data?.model && <p className="text-sm text-mist">This is the built-in companion. It handles trip requests and place questions, not open conversation.</p>}{tripId && IDEAS.map((i) => <button key={i} className="link block py-1" onClick={() => setText(i)}>{i}</button>)}</div>}
-        {log.map((m, i) => <div key={i} className={m.role === 'user' ? 'ml-10 rounded-md bg-tint px-4 py-2.5' : 'mr-4 whitespace-pre-line wrap-anywhere'}>{m.role === 'user' ? m.content : linked(m.content)}</div>)}
+        {!log.length && <div className="space-y-1"><p className="text-mist">{tripId ? 'Ask for any change to this trip.' : 'Ask about a destination, or describe a trip to start one: where, when, how long and who is coming.'}</p>{!first.data?.model && <p className="text-sm text-mist">This is the built-in companion. It handles trip requests and place questions, not open conversation.</p>}{tripId && IDEAS.map((i) => <button key={i} className="choice mr-2 mt-2" onClick={() => setText(i)}>{i}</button>)}</div>}
+        {log.map((m, i) => <div key={i} className={m.role === 'user' ? 'ml-auto w-fit max-w-[85%] rounded-[20px] rounded-br-[6px] bg-ocean px-4.5 py-2.5 text-white' : 'flex gap-3'}>{m.role === 'user' ? m.content : <><span className="grid size-8 shrink-0 place-items-center rounded-full bg-tint text-ocean"><Icon name="spark" className="size-4" /></span><p className="min-w-0 whitespace-pre-line pt-1 wrap-anywhere">{linked(m.content)}</p></>}</div>)}
         {s.busy && <Loading>Working on your trip</Loading>}
         {s.error && <Notice error={s.error} />}
         <div ref={end} />
       </div>
-      <form className="flex gap-2 pt-3" onSubmit={(e) => { e.preventDefault(); send(text) }}><input className="input" aria-label="Message" maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Message the companion" /><button className="btn" disabled={s.busy || !text.trim()}>Send</button></form>
+      <form className="relative pt-3" onSubmit={(e) => { e.preventDefault(); send(text) }}><input className="input h-13 rounded-full! pl-5! pr-15!" aria-label="Message" maxLength={4000} value={text} onChange={(e) => setText(e.target.value)} placeholder="Message the companion" /><button className="absolute bottom-1.5 right-1.5 grid size-10 place-items-center rounded-full bg-ocean text-white transition-colors enabled:hover:bg-sea" aria-label="Send" disabled={s.busy || !text.trim()}><Icon name="arrow" className="size-4.5" /></button></form>
     </div>
   )
 }

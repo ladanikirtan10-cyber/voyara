@@ -6,7 +6,9 @@ import { api, day, inDays, money, useApi } from '@/lib/client'
 import type { Trip } from '@/lib/trips'
 import type { FlightOffer } from '@/lib/types'
 import Fares, { type FareLinks } from './Fares'
+import { shot } from '@/lib/photos'
 import { PriceTag } from './Hotels'
+import PageHead from './PageHead'
 import { AirportSearch, Loading, Notice, Num, TripPicker, type TripRow } from './ui'
 
 const iso = (s: string) => { const m = s.match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/); return m ? `${(+m[1] || 0) * 24 + (+m[2] || 0)} h ${m[3] ?? 0} min` : s }
@@ -40,24 +42,24 @@ export default function Flights() {
   const mins = (o: FlightOffer) => o.slices.reduce((s, x) => { const m = x.duration?.match(/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?/); return s + (m ? (+m[1] || 0) * 1440 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0) }, 0)
   const list = (res.offers ?? []).filter((o) => !nonstop || o.slices.every((s) => !s.stops)).sort((a, b) => (sort === 'price' ? a.total - b.total : mins(a) - mins(b)))
   return (
-    <div className="page"><h1>Flights</h1>
-      <form onSubmit={search} className="mt-8 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="page"><PageHead title="Get there" photo={shot('nepal')}>See the route, the distance and the time in the air, then compare live fares for your exact dates.</PageHead>
+      <form onSubmit={search} className="card mt-10 grid p-5 shadow-(--shadow-lift) md:p-7 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {!!trips.data?.trips.length && <TripPicker trips={trips.data.trips} value={tripId} onChange={setTripId} />}
         {tripId && <label className="field">Counts as<select className="input" value={f.key} onChange={(e) => up({ key: e.target.value })}><option value="international">International flight</option><option value="domestic">Domestic flight</option></select></label>}
         <div className="field"><span>From</span><AirportSearch label="From" value={f.from} onPick={(from) => up({ from })} /></div><div className="field"><span>To</span><AirportSearch label="To" value={f.to} onPick={(to) => up({ to })} /></div>
         <label className="field">Depart<input type="date" className="input" required min={inDays(0)} value={f.depart} onChange={(e) => up({ depart: e.target.value })} /></label>
-        <label className="field"><span className="flex justify-between">Return<span className="flex items-center gap-1.5"><input type="checkbox" className="accent-sea" checked={f.round} onChange={(e) => up({ round: e.target.checked })} />Round trip</span></span><input type="date" className="input" min={f.depart} disabled={!f.round} value={f.return} onChange={(e) => up({ return: e.target.value })} /></label>
+        <label className="field"><span className="flex justify-between">Return<span className="flex items-center gap-1.5"><input type="checkbox" className="accent-ocean" checked={f.round} onChange={(e) => up({ round: e.target.checked })} />Round trip</span></span><input type="date" className="input" min={f.depart} disabled={!f.round} value={f.return} onChange={(e) => up({ return: e.target.value })} /></label>
         <label className="field">Cabin<select className="input" value={f.cabin} onChange={(e) => up({ cabin: e.target.value })}><option value="economy">Economy</option><option value="premium_economy">Premium economy</option><option value="business">Business</option><option value="first">First</option></select></label>
         <Num label="Adults" value={f.adults} min={1} max={9} onChange={(adults) => up({ adults })} />
         <button className="btn" disabled={res.loading}>Search flights</button>
       </form>
       <div className="mt-8 space-y-3">{res.loading && <Loading>Checking the route</Loading>}{res.error && <Notice error={res.error} retry={() => search()} />}{added.error && <Notice error={added.error} />}{added.msg && <p role="status">{added.msg} <Link className="link" href={`/trips/${tripId}`}>Open itinerary</Link></p>}
-        {!res.offers && !res.links && !res.loading && !res.error && <p className="max-w-[60ch] text-mist">Choose your airports and dates to see the route and where to get live fares.</p>}</div>
+</div>
       {res.links && <Fares key={res.links[0].url} r={res as FareLinks} currency={trip.data?.config.currency} onSave={tripId && trip.data ? saveFare : undefined} />}
       {res.offers && (res.offers.length === 0 ? <p>No airline offered this route on these dates. Try a nearby airport or date.</p> : <>
         {res.offers[0].status === 'test_quote' && <Notice><p>This server uses a test key. These flights are test data and cannot be booked.</p></Notice>}
-        <div className="mt-6 flex flex-wrap items-center gap-5 border-y border-line py-4"><label className="flex items-center gap-2"><input type="checkbox" className="size-5 accent-sea" checked={nonstop} onChange={(e) => setNonstop(e.target.checked)} />Nonstop only</label><button className="choice" aria-pressed={sort === 'price'} onClick={() => setSort('price')}>Cheapest first</button><button className="choice" aria-pressed={sort === 'time'} onClick={() => setSort('time')}>Fastest first</button></div>
-        <ul>{list.map((o) => <li key={o.offerId} className="grid gap-4 border-b border-line py-6 md:grid-cols-[1fr_auto]">
+        <div className="mt-6 flex flex-wrap items-center gap-5 border-y border-line py-4"><label className="flex items-center gap-2"><input type="checkbox" className="size-5 accent-ocean" checked={nonstop} onChange={(e) => setNonstop(e.target.checked)} />Nonstop only</label><button className="choice" aria-pressed={sort === 'price'} onClick={() => setSort('price')}>Cheapest first</button><button className="choice" aria-pressed={sort === 'time'} onClick={() => setSort('time')}>Fastest first</button></div>
+        <ul>{list.map((o) => <li key={o.offerId} className="card mt-4 grid gap-4 p-6 md:grid-cols-[1fr_auto]">
           <div className="space-y-3"><h3>{o.airline}</h3>{o.slices.map((s, i) => { const a = s.segments[0], z = s.segments.at(-1)!; return <div key={i} className="num"><p className="text-lg">{time(a.departs)} {a.from} to {time(z.arrives)} {z.to} <span className="text-sm text-mist">{day(a.departs.slice(0, 10))}, {iso(s.duration)}, {s.stops ? `${s.stops} stop${s.stops > 1 ? 's' : ''} in ${s.segments.slice(0, -1).map((g) => g.to).join(', ')}` : 'nonstop'}</span></p><p className="text-sm text-mist">{s.segments.map((g) => `${g.airline} ${g.flightNumber}`).join(', ')}</p></div> })}
             <p className="text-sm">{o.baggage.length ? o.baggage.join(', ') + ' per person' : 'Baggage not stated'}. {o.refundable == null ? 'Refund terms not stated' : o.refundable ? 'Refundable, fees may apply' : 'Non-refundable'}. {o.changeable == null ? 'Change terms not stated' : o.changeable ? 'Changes allowed' : 'No changes'}.</p><PriceTag o={o} /></div>
           <div className="num md:text-right"><p className="text-2xl font-semibold">{money(o.total, o.currency)}</p><p className="text-sm text-mist">{o.tax != null && `includes ${money(o.tax, o.currency)} tax`}</p><div className="mt-3 flex flex-wrap gap-4 md:flex-col md:items-end md:gap-2">{tripId && <button className="btn btn-small" onClick={() => choose(o)}>Use for this trip</button>}<a className="link" target="_blank" rel="noreferrer" href={o.bookingUrl}>Look it up on Google Flights</a></div></div></li>)}{!list.length && <li className="py-6 text-mist">No nonstop flights on these dates.</li>}</ul></>)}

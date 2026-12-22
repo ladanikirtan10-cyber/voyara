@@ -7,8 +7,11 @@ import { api, day, duration, money, useApi } from '@/lib/client'
 import { isStay } from '@/lib/budget'
 import type { Trip } from '@/lib/trips'
 import type { Activity } from '@/lib/types'
+import { shotNear } from '@/lib/photos'
 import Chat from './Chat'
+import { Icon } from './Icon'
 import type { Pin } from './MapView'
+import { Photo } from './PageHead'
 import { PACES } from './PlanForm'
 import { Loading, Notice } from './ui'
 
@@ -20,11 +23,11 @@ function Item({ a, onRemove, busy }: { a: Activity; onRemove: () => void; busy: 
     <li className="relative pl-8">
       {/* The rail is the route: longer gaps are longer journeys. */}
       <span aria-hidden className="absolute bottom-0 left-[5px] top-0 w-0.5 bg-line" />
-      {t && t.minutes > 0 && a.type !== 'transfer' && <p className="flex items-center text-sm text-mist" style={{ minHeight: `${Math.min(84, 26 + t.minutes * 0.6)}px` }}><span aria-hidden className="absolute left-[5px] w-0.5 bg-sea" style={{ height: `${Math.min(84, 26 + t.minutes * 0.6)}px` }} />{t.km.toFixed(1)} km, {duration(t.minutes)}{t.basis === 'routed' ? ' by road' : <span className="ml-1.5 text-amber">{t.basis}</span>}</p>}
+      {t && t.minutes > 0 && a.type !== 'transfer' && <p className="flex items-center text-sm text-mist" style={{ minHeight: `${Math.min(84, 26 + t.minutes * 0.6)}px` }}><span aria-hidden className="absolute left-[5px] w-0.5 bg-ocean/60" style={{ height: `${Math.min(84, 26 + t.minutes * 0.6)}px` }} />{t.km.toFixed(1)} km, {duration(t.minutes)}{t.basis === 'routed' ? ' by road' : <span className="ml-1.5 text-amber">{t.basis}</span>}</p>}
       <div className="relative flex gap-4 py-2.5">
-        <span aria-hidden className={`absolute -left-8 top-[1.15rem] size-3 rounded-full ${a.type === 'sight' ? 'bg-sea' : a.type === 'meal' ? 'bg-amber' : 'border-2 border-mist bg-paper'}`} />
+        <span aria-hidden className={`absolute -left-8 top-[1.15rem] size-3 rounded-full ${a.type === 'sight' ? 'bg-ocean' : a.type === 'meal' ? 'bg-amber' : 'border-2 border-mist bg-paper'}`} />
         <time className="num w-12 shrink-0 pt-0.5 text-mist">{a.start}</time>
-        <div className="min-w-0 flex-1"><p className="text-lg leading-snug">{a.place?.id.startsWith('lm:') ? <Link className="hover:text-sea" href={`/explore/${a.place.id.slice(3)}`}>{a.title}</Link> : a.title}</p>
+        <div className="min-w-0 flex-1"><p className="text-lg font-semibold leading-snug">{a.place?.id.startsWith('lm:') ? <Link className="hover:text-sea" href={`/explore/${a.place.id.slice(3)}`}>{a.title}</Link> : a.title}</p>
           <p className="text-sm text-mist">{duration(a.minutes)}{a.place?.openingHours && `. Hours: ${a.place.openingHours}`}{a.place?.fee && `. Entry: ${a.place.fee}`}{a.type === 'transfer' && t && `. ${Math.round(t.km)} km${t.basis === 'routed' ? ' by road' : ', straight-line estimate'}`}</p>
           {a.note && <p className="text-sm text-amber">{a.note}</p>}</div>
         {a.place && <button className="link shrink-0 self-start text-sm" disabled={busy} aria-label={`Remove ${a.title}`} onClick={onRemove}>Remove</button>}
@@ -64,20 +67,22 @@ export default function Workspace({ id }: { id: string }) {
 
   if (error && !trip) return <div className="page"><Notice error={error} retry={reload} /><Link className="link mt-4 inline-block" href="/trips">My trips</Link></div>
   if (!trip || !cur || !stop) return <div className="page"><Loading>Unfolding your itinerary</Loading></div>
-  const b = trip.budget
+  const b = trip.budget, look = shotNear(stop)
   return (
     <div className="page max-w-[92rem]!">
-      <div className="flex flex-wrap items-end justify-between gap-6">
-        <div><h1 className="text-[clamp(2.2rem,4.5vw,3.8rem)]!">{trip.title}</h1><p className="mt-2 text-mist">{day(trip.days[0].date, { day: 'numeric', month: 'long' })} to {day(trip.days.at(-1)!.date, { day: 'numeric', month: 'long', year: 'numeric' })}, {b.travellers} {b.travellers > 1 ? 'travellers' : 'traveller'}</p></div>
-        <Link href={`/budget?trip=${id}`} className="text-right hover:text-sea"><span className="num block font-place text-3xl">{money(b.total, b.currency)}</span><span className={`text-sm ${b.remaining != null && b.remaining < 0 ? 'text-coral' : 'text-mist'}`}>{b.remaining != null ? (b.remaining < 0 ? `${money(-b.remaining, b.currency)} over budget` : `${money(b.remaining, b.currency)} left`) : 'so far'}{b.missing.length > 0 && `, ${b.missing.length} costs still open`}</span></Link>
+      <div className="grid items-end gap-x-14 gap-y-8 md:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
+        <div><h1>{trip.title}</h1><p className="mt-4 text-lg text-mist">{trip.days.length} days in {[...new Set(trip.stops.map((x) => x.name))].join(', ')}. {day(trip.days[0].date, { day: 'numeric', month: 'long' })} to {day(trip.days.at(-1)!.date, { day: 'numeric', month: 'long', year: 'numeric' })}, {b.travellers} {b.travellers > 1 ? 'travellers' : 'traveller'}.</p>
+          <Link href={`/budget?trip=${id}`} className="group mt-7 inline-flex items-center gap-4 rounded-[20px] bg-ivory py-4 pl-6 pr-4"><span><span className="num block font-place text-4xl leading-none">{money(b.total, b.currency)}</span><span className={`mt-1.5 block text-sm ${b.remaining != null && b.remaining < 0 ? 'text-coral' : 'text-mist'}`}>{b.remaining != null ? (b.remaining < 0 ? `${money(-b.remaining, b.currency)} over budget` : `${money(b.remaining, b.currency)} left`) : 'so far'}{b.missing.length > 0 && `, ${b.missing.length} costs still open`}</span></span><span className="grid size-10 place-items-center rounded-full bg-white text-sea transition-colors group-hover:bg-ocean group-hover:text-white"><Icon name="arrow" className="size-4" /></span></Link></div>
+        {look && <Photo key={look.src} s={look} crop="aspect-16/9" />}
       </div>
       <div className="mt-6 space-y-3">
         {limited && <Notice><p>Some map data was missing or sparse while this trip was built, so a few days may be open. Add places from a stop's own page.</p></Notice>}
         {trip.unscheduled.length > 0 && <Notice><p>No room yet for {trip.unscheduled.join(', ')}. Add a day or choose a fuller pace.</p></Notice>}
         {err && <Notice error={err} />}
       </div>
-      <nav aria-label="Days" className="mt-8 flex gap-1 overflow-x-auto border-b border-line">{trip.days.map((x, i) => <button key={i} aria-current={i === cur.index ? 'date' : undefined} onClick={() => setD(i)} className="shrink-0 border-b-2 border-transparent px-4 py-2.5 text-left text-mist aria-[current=date]:border-sea aria-[current=date]:text-ink"><span className="block text-sm">{day(x.date, { weekday: 'short', day: 'numeric', month: 'short' })}</span>{x.cityName}</button>)}</nav>
-      <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+      <div className="mt-12 grid gap-x-10 gap-y-8 lg:grid-cols-[10.5rem_minmax(0,1fr)_minmax(0,1fr)]">
+      {/* Days run down the side like stops on a line; on a phone the line lies flat. */}
+      <nav aria-label="Days" className="relative -mx-5 flex gap-1 overflow-x-auto px-5 lg:sticky lg:top-24 lg:mx-0 lg:max-h-[calc(100dvh-8rem)] lg:flex-col lg:gap-0 lg:self-start lg:overflow-y-auto lg:px-0">{trip.days.map((x, i) => <button key={i} aria-current={i === cur.index ? 'date' : undefined} onClick={() => setD(i)} className="group relative shrink-0 rounded-[14px] px-4 py-2 text-left text-mist transition-colors hover:text-sea aria-[current=date]:bg-tint aria-[current=date]:text-sea lg:rounded-none lg:bg-transparent! lg:py-2.5 lg:pl-8"><span aria-hidden className="absolute bottom-0 left-[7px] top-0 hidden w-0.5 bg-line group-first:top-1/2 group-last:bottom-1/2 lg:block" /><span aria-hidden className="absolute left-0.5 top-1/2 hidden size-3 -translate-y-1/2 rounded-full border-2 border-white bg-[#a9bccd] ring-1 ring-line group-aria-[current=date]:bg-ocean group-aria-[current=date]:ring-ocean lg:block" /><span className="block font-semibold">Day {i + 1}</span><span className="block text-sm">{day(x.date, { weekday: 'short', day: 'numeric', month: 'short' })}</span></button>)}</nav>
         <section aria-busy={busy} className={busy ? 'opacity-60' : ''}>
           <div className="flex flex-wrap items-center justify-between gap-3"><h2>{cur.cityName}, day {cur.index + 1}</h2><div className="flex gap-1.5">{PACES.map(([p, l]) => <button key={p} disabled={busy} className="choice min-h-9! text-sm" aria-pressed={(trip.config.dayPace[cur.index] ?? trip.config.pace) === p} onClick={() => run({ type: 'setDayPace', day: cur.index, pace: p })}>{l}</button>)}</div></div>
           <ol className="mt-5">{cur.activities.map((a, i) => <Item key={i} a={a} busy={busy} onRemove={() => run({ type: 'removePlace', placeId: a.place!.id })} />)}</ol>
@@ -92,15 +97,15 @@ export default function Workspace({ id }: { id: string }) {
           </div>
         </section>
         <div className="lg:sticky lg:top-24 lg:self-start">
-          <MapView className="h-[26rem] lg:h-[calc(100dvh-14rem)]" flat fit center={{ lat: trip.stops[0].lat, lng: trip.stops[0].lng }} zoom={12} pins={pins} line={route.data?.line} />
+          <MapView className="h-[26rem] lg:h-[calc(100dvh-12rem)]" flat fit center={{ lat: trip.stops[0].lat, lng: trip.stops[0].lng }} zoom={12} pins={pins} line={route.data?.line} />
           <p className="mt-2 text-sm text-mist">{route.data ? `Full day by road: ${route.data.km.toFixed(1)} km, ${duration(route.data.minutes)}. ${route.data.source}.` : route.error ? `${route.error.message} Distances in the list are straight-line estimates where marked.` : pins.length > 1 ? 'Finding the way' : ''}</p>
         </div>
       </div>
-      <section className="mt-14 border-t border-line pt-8"><h2>What this plan is based on</h2>
-        <dl className="mt-5 grid gap-x-12 gap-y-6 md:grid-cols-3">{(['verified', 'estimated', 'unavailable'] as const).map((s) => { const rows = trip.evidence.filter((e) => e.status === s); return rows.length > 0 && <div key={s}><dt className={s === 'verified' ? 'text-sea' : s === 'estimated' ? 'text-amber' : 'text-coral'}>{{ verified: 'From a named source', estimated: 'Our estimate', unavailable: 'Not available' }[s]}</dt>{rows.map((e, i) => <dd key={i} className="mt-2"><b className="font-medium">{e.what}.</b> <span className="text-mist">{e.detail}</span></dd>)}</div> })}</dl>
+      <section className="mt-16 rounded-[24px] bg-ivory p-7 md:p-10"><h2>What this plan is based on</h2>
+        <dl className="mt-5 grid gap-x-12 gap-y-6 md:grid-cols-3">{(['verified', 'estimated', 'unavailable'] as const).map((s) => { const rows = trip.evidence.filter((e) => e.status === s); return rows.length > 0 && <div key={s}><dt className={`font-semibold ${s === 'verified' ? 'text-moss' : s === 'estimated' ? 'text-amber' : 'text-coral'}`}>{{ verified: 'From a named source', estimated: 'Our estimate', unavailable: 'Not available' }[s]}</dt>{rows.map((e, i) => <dd key={i} className="mt-2"><b className="font-medium">{e.what}.</b> <span className="text-mist">{e.detail}</span></dd>)}</div> })}</dl>
       </section>
-      <button className="btn fixed bottom-5 right-5 z-30" aria-expanded={chat} onClick={() => setChat(!chat)}>{chat ? 'Close companion' : 'Ask the companion'}</button>
-      {chat && <aside aria-label="Companion" className="fixed inset-x-3 bottom-20 z-30 flex h-[min(34rem,70dvh)] flex-col rounded-lg border border-line bg-panel p-5 sm:left-auto sm:w-[25rem]"><Chat tripId={id} onChange={reload} /></aside>}
+      <button className="btn fixed bottom-5 right-5 z-30 shadow-(--shadow-lift)" aria-expanded={chat} onClick={() => setChat(!chat)}><Icon name={chat ? 'close' : 'spark'} className="size-4.5" />{chat ? 'Close companion' : 'Ask the companion'}</button>
+      {chat && <aside aria-label="Companion" className="fixed inset-x-3 bottom-20 z-30 float flex h-[min(34rem,70dvh)] flex-col p-5 sm:left-auto sm:w-[25rem]"><Chat tripId={id} onChange={reload} /></aside>}
       {loading && <span className="sr-only" role="status">Updating</span>}
     </div>
   )

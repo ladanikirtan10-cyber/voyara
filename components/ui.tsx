@@ -2,11 +2,13 @@
 import Link from 'next/link'
 import { useEffect, useId, useRef, useState } from 'react'
 import { api, ApiError, useApi } from '@/lib/client'
+import type { Shot } from '@/lib/photos'
+import { Icon } from './Icon'
 
 export function Notice({ error, retry, children }: { error?: ApiError | Error; retry?: () => void; children?: React.ReactNode }) {
   const off = error instanceof ApiError && error.code === 'not_configured'
   return (
-    <div role={error ? 'alert' : undefined} className={`border-l-2 ${off || !error ? 'border-amber' : 'border-coral'} py-1 pl-4 text-ink/90`}>
+    <div role={error ? 'alert' : undefined} className={`max-w-[70ch] rounded-[14px] px-4 py-3 ${off || !error ? 'bg-ivory' : 'bg-coral/8'}`}>
       {error && <p>{error.message}</p>}
       {children}
       {retry && !off && <button className="link mt-1" onClick={retry}>Try again</button>}
@@ -52,7 +54,8 @@ function Combo<T>({ label, placeholder, url, full, render, idOf, onPick, value, 
   const pick = (h: T) => { const t = onPick(h) ?? ''; picked.current = t; setQ(t); setOpen(false); setHits([]); setWorld({}) }
   return (
     <div className="relative">
-      <input className={`input ${big ? 'h-14 text-lg' : ''}`} role="combobox" aria-label={label} aria-expanded={open && !!hits.length} aria-controls={id} aria-activedescendant={hits[i] ? `${id}-${i}` : undefined} autoComplete="off" placeholder={placeholder} value={q}
+      <Icon name="search" className={`pointer-events-none absolute top-1/2 z-1 -translate-y-1/2 text-mist ${big ? 'left-5 size-5' : 'left-3.5 size-4.5'}`} />
+      <input className={`input ${big ? 'h-15 rounded-full! border-white! pl-13! pr-16! text-[1.05rem]! shadow-(--shadow-lift) md:h-17' : 'pl-10!'}`} role="combobox" aria-label={label} aria-expanded={open && !!hits.length} aria-controls={id} aria-activedescendant={hits[i] ? `${id}-${i}` : undefined} autoComplete="off" placeholder={placeholder} value={q}
         onChange={(e) => { moved.current = false; setQ(e.target.value) }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setI((x) => (moved.current ? Math.min(x + 1, hits.length - 1) : 0)); moved.current = true }
@@ -61,12 +64,13 @@ function Combo<T>({ label, placeholder, url, full, render, idOf, onPick, value, 
           else if (e.key === 'Enter' && hits[i]) { e.preventDefault(); pick(hits[i]) }
           else if (e.key === 'Escape') setOpen(false)
         }} />
+      {big && <button type="button" aria-label="Search" disabled={q.trim().length < 2 || world.busy} className="absolute right-2 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-ocean text-white transition-colors enabled:hover:bg-sea disabled:opacity-100! md:size-13" onMouseDown={(e) => e.preventDefault()} onClick={everywhere}><Icon name="arrow" /></button>}
       {open && (hits.length > 0 || empty || world.busy || world.msg) && (
-        <ul id={id} role="listbox" className="absolute z-30 mt-1 max-h-80 w-full overflow-auto rounded-md border border-line bg-panel py-1">
-          {world.msg && <li role="presentation" className="px-3 py-2 text-sm text-mist">{world.msg}</li>}
-          {hits.map((h, k) => <li key={idOf(h)} id={`${id}-${k}`} role="option" aria-selected={k === i} onMouseDown={(e) => { e.preventDefault(); pick(h) }} onMouseEnter={() => setI(k)} className={`cursor-pointer px-3 py-2 ${k === i ? 'bg-tint' : ''}`}>{render(h)}</li>)}
-          {empty && !full && <li className="px-3 py-2 text-mist">No match. Check the spelling or try a nearby city.</li>}
-          {full && !world.msg && <li role="presentation" className="border-t border-line px-3 py-2.5">{world.busy ? <span className="animate-pulse text-mist">Searching the whole world</span> : <button type="button" className="link text-left" onMouseDown={(e) => { e.preventDefault(); everywhere() }}>Search the whole world for “{q.trim()}”</button>}</li>}
+        <ul id={id} role="listbox" className="float absolute z-30 mt-2 max-h-80 w-full overflow-auto py-2">
+          {world.msg && <li role="presentation" className="px-5 py-2 text-sm text-mist">{world.msg}</li>}
+          {hits.map((h, k) => <li key={idOf(h)} id={`${id}-${k}`} role="option" aria-selected={k === i} onMouseDown={(e) => { e.preventDefault(); pick(h) }} onMouseEnter={() => setI(k)} className={`cursor-pointer px-5 py-2.5 ${k === i ? 'bg-tint' : ''}`}>{render(h)}</li>)}
+          {empty && !full && <li className="px-5 py-2 text-mist">No match. Check the spelling or try a nearby city.</li>}
+          {full && !world.msg && <li role="presentation" className="border-t border-line px-5 py-2.5">{world.busy ? <span className="animate-pulse text-mist">Searching the whole world</span> : <button type="button" className="link text-left" onMouseDown={(e) => { e.preventDefault(); everywhere() }}>Search the whole world for “{q.trim()}”</button>}</li>}
         </ul>
       )}
     </div>
@@ -97,25 +101,25 @@ export function Num({ label, value, min, max, onChange }: { label: string; value
   return (
     <div className="field"><span>{label}</span>
       <div className="flex items-center gap-1">
-        <button type="button" className="btn btn-quiet px-0! w-11" aria-label={`Fewer: ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)}>−</button>
+        <button type="button" className="btn btn-quiet size-11.5 p-0!" aria-label={`Fewer: ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)}><Icon name="minus" className="size-4" /></button>
         <output className="num w-9 text-center text-lg text-ink">{value}</output>
-        <button type="button" className="btn btn-quiet px-0! w-11" aria-label={`More: ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}>+</button>
+        <button type="button" className="btn btn-quiet size-11.5 p-0!" aria-label={`More: ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}><Icon name="plus" className="size-4" /></button>
       </div>
     </div>
   )
 }
 
-export function SaveButton({ id, name, href }: { id: string; name: string; href: string }) {
+export function SaveButton({ id, name, href, className = '' }: { id: string; name: string; href: string; className?: string }) {
   const { data, error } = useApi<{ saved: { id: string }[] }>('/api/saved')
   const [on, setOn] = useState<boolean | null>(null)
   const saved = on ?? data?.saved.some((s) => s.id === id) ?? false
-  return <button className="btn btn-quiet" aria-pressed={saved} disabled={!data && !error} onClick={() => { setOn(!saved); api('/api/saved', { id, name, href, saved: !saved }).catch(() => setOn(saved)) }}>{saved ? 'Saved' : 'Save'}</button>
+  return <button className={`btn btn-quiet ${className}`} aria-pressed={saved} disabled={!data && !error} onClick={() => { setOn(!saved); api('/api/saved', { id, name, href, saved: !saved }).catch(() => setOn(saved)) }}><Icon name="heart" className={`size-4.5 ${saved ? 'fill-coral text-coral' : ''}`} />{saved ? 'Saved' : 'Save'}</button>
 }
 
-export type TripRow = { id: string; title: string; startDate: string; days: number; total: string | null; currency: string }
+export type TripRow = { id: string; title: string; startDate: string; days: number; total: string | null; currency: string; shot?: Shot }
 export const TripPicker = ({ trips, value, onChange }: { trips: TripRow[]; value: string; onChange: (id: string) => void }) => (
   <label className="field">Trip<select className="input" value={value} onChange={(e) => onChange(e.target.value)}><option value="">Not linked to a trip</option>{trips.map((t) => <option key={t.id} value={t.id}>{t.title}, {t.startDate}</option>)}</select></label>
 )
 export const Empty = ({ title, children, href, cta }: { title: string; children: React.ReactNode; href: string; cta: string }) => (
-  <div className="max-w-xl py-6"><h2>{title}</h2><p className="mb-5 mt-3 text-mist">{children}</p><Link href={href} className="btn">{cta}</Link></div>
+  <div className="max-w-xl rounded-[20px] bg-ivory p-8 md:p-10"><h2>{title}</h2><p className="mb-6 mt-3 text-mist">{children}</p><Link href={href} className="btn">{cta}</Link></div>
 )

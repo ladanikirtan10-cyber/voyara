@@ -3,7 +3,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AERIAL } from '@/lib/aerial'
-import { api, ApiError, duration, reducedMotion, useApi } from '@/lib/client'
+import { api, ApiError, day, duration, money, useApi } from '@/lib/client'
 import { envsOf, type Tag } from '@/lib/environments'
 import { mapsLink } from '@/lib/links'
 import type { PhotorealKey } from '@/lib/photoreal'
@@ -12,14 +12,19 @@ import type { Landmark } from '@/lib/landmarks'
 import type { Trip } from '@/lib/trips'
 import type { LatLng, Place } from '@/lib/types'
 import Chat from './Chat'
-import { Guide, Weather } from './Guide'
+import { Guide, Weather, wx } from './Guide'
+import { Icon, type IconName } from './Icon'
 import type { Pin } from './MapView'
+import Story from './Story'
 import { Loading, Notice, SaveButton, type TripRow } from './ui'
 
 const MapView = dynamic(() => import('./MapView'), { ssr: false })
 const Photoreal = dynamic(() => import('./Photoreal'), { ssr: false })
 type Kind = Place['kind'] | ThemeId
-const KINDS: [Kind, string][] = [['sight', 'Attractions'], ['restaurant', 'Restaurants'], ['hotel', 'Hotels']]
+const KINDS: [Kind, string][] = [['sight', 'Attractions'], ['restaurant', 'Restaurants']]
+type Tab = 'overview' | 'activities' | 'stays' | 'itinerary' | 'companion' | 'place'
+const TABS: [Tab, string, IconName][] = [['overview', 'Overview', 'compass'], ['activities', 'Activities', 'camera'], ['stays', 'Stays', 'bed'], ['itinerary', 'Itinerary', 'route'], ['companion', 'Companion', 'spark']]
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const km = (a: LatLng, b: LatLng) => { const r = Math.PI / 180, x = (b.lng - a.lng) * r * Math.cos(((a.lat + b.lat) / 2) * r); return Math.hypot(x, (b.lat - a.lat) * r) * 6371 }
 const far = (d: number) => (d < 1 ? `${Math.round(d * 100) * 10} m` : `${d.toFixed(d < 10 ? 1 : 0)} km`)
 const MODES = [['drive', 'Drive'], ['walk', 'Walk'], ['transit', 'Transit']] as const
@@ -77,7 +82,7 @@ function Photos({ photos }: { photos: { url: string; page: string; title: string
     <div className="-mx-6 flex snap-x gap-2 overflow-x-auto px-6" tabIndex={0} aria-label="Photographs">
       {shown.map((p) => (
         <figure key={p.url} className="w-72 shrink-0 snap-start">
-          <img loading="lazy" src={p.url} alt={p.title} onError={() => setFailed((f) => [...f, p.url])} className="h-48 w-full object-cover" />
+          <img loading="lazy" src={p.url} alt={p.title} onError={() => setFailed((f) => [...f, p.url])} className="h-48 w-full rounded-[14px] object-cover" />
           <figcaption className="mt-1 line-clamp-2 text-xs text-mist"><a href={p.page} target="_blank" rel="noreferrer" className="underline">{p.artist}, {p.license}</a></figcaption>
         </figure>
       ))}
@@ -121,14 +126,17 @@ export type ExplorerProps = {
   view?: string // the real spot a wide destination opens over
 }
 export default function Explorer(p: ExplorerProps) {
-  const [kind, setKind] = useState<Kind>('sight')
+  const [doing, setDoing] = useState<Kind>('sight')
+  const [tab, setTab] = useState<Tab | null>(p.kind === 'landmark' ? 'place' : null)
+  const [story, setStory] = useState<number | null>(null)
+  const kind: Kind = tab === 'stays' ? 'hotel' : doing
   const [picked, setPicked] = useState<string | null>(p.kind === 'landmark' ? `lm:${p.id}` : null)
   const [photo, setPhoto] = useState(!!p.photoreal)
   const [tour, setTour] = useState<string[]>([])
   const [mode, setMode] = useState<'drive' | 'walk' | 'transit'>('drive')
   const [route, setRoute] = useState<{ data?: any; error?: ApiError; loading?: boolean }>({})
-  const [chat, setChat] = useState(false)
-  const trips = useApi<{ trips: TripRow[] }>(chat ? '/api/trips' : null)
+  const trips = useApi<{ trips: TripRow[] }>(tab === 'companion' || tab === 'itinerary' ? '/api/trips' : null)
+  const sky = useApi(`/api/weather?lat=${p.at.lat}&lng=${p.at.lng}`)
   const measured = useApi<{ tags: Tag[] }>(p.tags ? null : `/api/environment?lat=${p.at.lat.toFixed(3)}&lng=${p.at.lng.toFixed(3)}${p.category ? `&category=${p.category}` : ''}`)
   const tags = p.tags ?? measured.data?.tags
   const envs = useMemo(() => (tags ? envsOf(tags) : []), [tags])
@@ -150,12 +158,12 @@ export default function Explorer(p: ExplorerProps) {
   const [kept, setKept] = useState(new Map<string, Place>()) // picked places and route stops survive switching category
   const get = (id: string) => byId.get(id) ?? kept.get(id)
   const keep = (x: Place) => setKept((m) => (m.has(x.id) ? m : new Map(m).set(x.id, x)))
-  const panel = useRef<HTMLElement>(null)
-  // Bring the place into view beside the map; on a phone, only as far as needed so the map stays visible.
-  const pick = (x: Place) => { keep(x); setPicked(x.id); requestAnimationFrame(() => panel.current?.scrollIntoView({ block: innerWidth < 768 ? 'nearest' : 'start', behavior: reducedMotion() ? 'auto' : 'smooth' })) }
+  const panel = useRef<HTMLDivElement>(null)
+  const open = (t: Tab | null) => { setTab(t); setStory(null); panel.current?.scrollTo(0, 0) }
+  const pick = (x: Place) => { keep(x); setPicked(x.id); open('place') }
   const pins: Pin[] = useMemo(() => {
     const all = new Map<string, Place>([...[...kept].filter(([id]) => tour.includes(id) || id === picked), ...byId])
-    return [...all.values()].map((x) => ({ id: x.id, name: x.name, lat: x.lat, lng: x.lng, kind: x.kind, n: tour.indexOf(x.id) + 1 || undefined, range: (x as Landmark).range }))
+    return [...all.values()].map((x) => ({ id: x.id, name: x.name, lat: x.lat, lng: x.lng, kind: x.kind, n: tour.indexOf(x.id) + 1 || undefined, range: (x as Landmark).range, named: x.id.startsWith('lm:') }))
   }, [byId, kept, tour, picked])
 
   useEffect(() => {
@@ -170,35 +178,88 @@ export default function Explorer(p: ExplorerProps) {
   const sel = picked ? get(picked) : undefined
   const mark = sel && p.landmarks.find((l) => l.id === sel.id)
 
+  // The flight visits the landmarks we know best; elsewhere, the first named sights around.
+  const stops = useMemo(() => { const own = p.landmarks.filter((l) => !l.viewOnly); return (own.length > 1 ? own : [...p.landmarks, ...(near.data?.places ?? []).filter((x) => x.kind === 'sight')]).slice(0, 7) }, [p.landmarks, near.data])
+  const flight = useRef<Place[]>([])
+  const go = (i: number) => { const x = flight.current[i]; if (!x) return; keep(x); setPicked(x.id); setStory(i); setTab(null) }
+
+  const [phone, setPhone] = useState(false)
+  useEffect(() => { const m = matchMedia('(max-width: 767px)'), f = () => setPhone(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [])
+  const inset = useMemo(() => (phone ? { bottom: tab ? Math.round(innerHeight * 0.52) : 0, lift: story != null ? 120 : 0 } : { right: tab ? 432 : 0 }), [phone, tab, story])
+  const now = sky.data?.forecast?.value.now, best: number[] | undefined = sky.data?.season?.value.best
+  const plan = p.wide || p.kind === 'destination' ? `/plan?from=${encodeURIComponent(`${p.kind === 'destination' ? 'destination' : 'place'}~${p.id}~${p.name}`)}` : `/plan?city=${p.cityId}`
+  const heading = { overview: p.name, activities: 'Things to do', stays: 'Where to stay', itinerary: 'Your route', companion: 'Companion', place: sel?.name ?? p.name }
+  const row = 'flex w-full justify-between gap-4 border-b border-line py-2.5 text-left hover:text-sea'
+
   return (
-    <div className="pt-16 md:flex md:h-dvh">
-      <div className="relative h-[62dvh] md:h-full md:flex-1">
-        {photo && p.photoreal ? <Photoreal access={p.photoreal} {...(mark ? { lat: mark.lat, lng: mark.lng, range: mark.range } : { ...p.at, range: p.range })} className="h-full" />
-          : <MapView className="h-full" center={p.at} zoom={p.zoom} pitch={p.pitch} bearing={p.bearing ?? -20} env={envs[0]} country={p.country.code} onMove={onMove} arrive={p.arrive} pins={pins} selected={picked} onSelect={(id) => { const x = get(id); if (x) pick(x) }} line={route.data?.line} />}
-        {p.photoreal && <button className="btn btn-small absolute right-3 top-3 z-10" onClick={() => setPhoto(!photo)}>{photo ? 'Show map with places' : 'Show photorealistic 3D'}</button>}
-        {moved && !photo && <button className="btn btn-small absolute left-1/2 top-[4.25rem] z-10 -translate-x-1/2 shadow-md" onClick={() => setArea({ at: seen.at, radius: Math.min(25000, Math.max(1500, (seen.km / 2) * 1000)) })}>Find places in this area</button>}
-      </div>
-      <aside className="border-line bg-paper px-6 pb-20 pt-6 md:h-full md:w-[27rem] md:overflow-y-auto md:border-l">
-        <p className="text-mist"><Link className="link" href={`/country/${p.country.code}`}>{p.country.name}</Link>{p.kind === 'landmark' && p.cityId && <>, <Link className="link" href={`/city/${p.cityId}`}>{p.cityName}</Link></>}</p>
-        <h1 className="mt-2 text-[clamp(2.2rem,4vw,3.2rem)]!">{p.name}</h1>
-        <p className="mt-2">{tags ? tags.join(', ') : measured.error ? '' : <span className="text-mist">Reading the landscape</span>}</p>
-        {p.what && <p className="text-sm text-mist">{p.what}. <span className="num">{p.at.lat.toFixed(4)}, {p.at.lng.toFixed(4)}</span></p>}
-        {p.view && <p className="text-sm text-mist">The view opens over {p.view}.</p>}
-        <div className="mt-5 flex flex-wrap gap-2">
-          <SaveButton id={`${p.kind}:${p.id}`} name={p.name} href={p.kind === 'city' ? `/city/${p.id}` : p.kind === 'destination' ? `/destination/${p.id}` : `/explore/${p.id}`} />
-          {p.cityId && !p.wide && <Link className="btn btn-quiet" href={`/hotels?city=${p.cityId}`}>Hotels in {p.cityName}</Link>}
-          {p.kind !== 'landmark' && p.cityId && <Link className="btn" href={p.wide || p.kind === 'destination' ? `/plan?from=${encodeURIComponent(`${p.kind === 'destination' ? 'destination' : 'place'}~${p.id}~${p.name}`)}` : `/plan?city=${p.cityId}`}>Plan a trip here</Link>}
-          <a className="btn btn-quiet" target="_blank" rel="noreferrer" href={`https://earth.google.com/web/@${p.at.lat},${p.at.lng},0a,${Math.round(p.range)}d,35y,20h,60t,0r`}>Open in Google Earth</a>
-          <button className="btn btn-quiet" aria-expanded={chat} onClick={() => setChat(!chat)}>Ask the companion</button>
+    <div className="relative h-dvh min-h-[34rem] overflow-hidden" style={{ '--cover': tab ? '27rem' : '0px', '--floor': phone && !tab ? '5.4rem' : '0px' } as React.CSSProperties}>
+      {photo && p.photoreal ? <Photoreal access={p.photoreal} {...(mark ? { lat: mark.lat, lng: mark.lng, range: mark.range } : { ...p.at, range: p.range })} className="absolute! inset-0" />
+        : <MapView className="absolute! inset-0" inset={inset} center={p.at} zoom={p.zoom} pitch={p.pitch} bearing={p.bearing ?? -20} env={envs[0]} country={p.country.code} onMove={onMove} arrive={p.arrive} pins={pins} selected={picked} onSelect={(id) => { const x = get(id); if (x) pick(x) }} line={route.data?.line} />}
+      {p.arrive && <div aria-hidden className="cloud lifting pointer-events-none absolute inset-0 z-30" />}
+
+      {/* The title rests on a bank of cloud rather than a box, so the landscape runs on behind it. */}
+      <header className={`pointer-events-none absolute left-0 top-0 z-10 w-full bg-[radial-gradient(96%_96%_at_0%_0%,#fff_0%,#fff_48%,rgb(255_255_255/.93)_66%,rgb(255_255_255/.74)_77%,rgb(255_255_255/.32)_90%,transparent_100%)] px-5 pb-32 pt-22 md:w-[min(54rem,78%)] md:px-10 md:pb-40 md:pt-28 ${(phone && tab) || story != null ? 'hidden' : ''}`}>
+        <p className="pointer-events-auto w-fit font-semibold"><Link className="link" href={`/country/${p.country.code}`}>{p.country.name}</Link>{p.kind === 'landmark' && p.cityId && <>, <Link className="link" href={`/city/${p.cityId}`}>{p.cityName}</Link></>}</p>
+        <h1 className="mt-1.5 max-w-[12ch] text-[clamp(2.7rem,6.4vw,5.8rem)]!">{p.name}</h1>
+        <p className="mt-3 text-ink/85">{tags ? tags.join(', ') : measured.error ? '' : 'Reading the landscape'}</p>
+        <p className="mt-1 max-w-[24rem] text-sm text-ink/85">{now && <><b className="num text-base">{Math.round(now.temp)}°</b> now, {wx(now.code).toLowerCase()}. </>}{best && <>Best in {best.slice(0, 3).map((m) => MONTHS[m - 1]).join(', ')}.</>}</p>
+        <div className="pointer-events-auto mt-5 flex w-fit flex-wrap gap-2">
+          {p.kind !== 'landmark' && p.cityId && <Link className="btn " href={plan}>Plan a trip here<Icon name="arrow" className="size-4" /></Link>}
+          {stops.length > 1 && story == null && !photo && <button className="btn btn-quiet " onClick={() => { flight.current = stops; go(0) }}><Icon name="play" className="size-4" />Fly the highlights</button>}
+          {p.photoreal && <button className="btn btn-quiet " onClick={() => setPhoto(!photo)}>{photo ? 'Show map with places' : 'Show photorealistic 3D'}</button>}
         </div>
+      </header>
 
-        {!!towns.data?.stops.length && <section className="mt-6"><h3>Towns to stay in</h3><div className="mt-3 flex flex-wrap gap-2">{towns.data.stops.map((s) => <Link key={s.cityId} className="choice inline-flex items-center" href={`/city/${s.cityId}`}>{s.name}</Link>)}</div></section>}
+      {moved && !photo && story == null && <button className="btn btn-small absolute bottom-23 left-1/2 z-10 -translate-x-1/2 shadow-(--shadow-lift) md:bottom-26 md:left-[calc((100%-var(--cover))/2)]" onClick={() => { setArea({ at: seen.at, radius: Math.min(25000, Math.max(1500, (seen.km / 2) * 1000)) }); if (tab !== 'stays' && tab !== 'activities') open('activities') }}><Icon name="search" className="size-4" />Find places in this area</button>}
+      {story != null && <Story stops={flight.current} at={story} onGo={go} onMore={() => open('place')} onClose={() => { setStory(null); setPicked(null) }} />}
 
-        {sel && (
-          <section ref={panel} className="mt-8 space-y-4 border-t border-line pt-6">
-            {!(p.kind === 'landmark' && mark?.slug === p.id) && <div className="flex justify-between gap-3"><div><h2>{sel.name}</h2><p className="text-mist">{[sel.what ?? sel.cuisine ?? sel.category ?? sel.kind, sel.elevation && `${sel.elevation.toLocaleString('en')} m`].filter(Boolean).join(', ')}</p></div><button className="link self-start text-sm" onClick={() => setPicked(null)}>Close</button></div>}
+      <nav aria-label={`Explore ${p.name}`} className="float absolute inset-x-3 bottom-3 z-20 flex justify-between rounded-full! p-1.5 md:inset-x-auto md:bottom-8 md:left-[calc((100%-var(--cover))/2)] md:-translate-x-1/2 md:gap-1">
+        {TABS.map(([t, l, i]) => <button key={t} aria-expanded={tab === t} className="flex min-h-13 flex-1 flex-col items-center justify-center gap-0.5 rounded-full px-1 text-[0.69rem] font-semibold text-mist transition-colors hover:text-sea aria-expanded:bg-tint aria-expanded:text-sea md:min-h-11 md:flex-row md:gap-2 md:px-4 md:text-[0.9rem]" onClick={() => open(tab === t ? null : t)}><Icon name={i} className="size-4.5" />{l}{t === 'itinerary' && tour.length > 0 && <span className="num sr-only md:not-sr-only">({tour.length})</span>}</button>)}
+      </nav>
+
+      {tab && <aside aria-label={heading[tab]} className="float absolute inset-x-3 bottom-21 z-20 flex h-[52dvh] flex-col overflow-hidden md:inset-x-auto md:bottom-6 md:right-5 md:top-24 md:h-auto md:w-[26rem]">
+        <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-4">
+          <div><h2 className="text-[2rem]!">{heading[tab]}</h2>{tab === 'place' && sel && !(p.kind === 'landmark' && mark?.slug === p.id) && <p className="text-sm text-mist">{[sel.what ?? sel.cuisine ?? sel.category ?? sel.kind, sel.elevation && `${sel.elevation.toLocaleString('en')} m`].filter(Boolean).join(', ')}</p>}</div>
+          <button className="-mr-2 grid size-10 shrink-0 place-items-center rounded-full hover:bg-tint" aria-label="Close panel" onClick={() => { open(null); if (tab === 'place' && picked !== `lm:${p.id}`) setPicked(null) }}><Icon name="close" /></button>
+        </div>
+        <div ref={panel} className={`min-h-0 flex-1 px-6 py-5 ${tab === 'companion' ? 'flex flex-col' : 'overflow-y-auto'}`}>
+          {tab === 'overview' && <div className="space-y-8">
+            <div className="flex flex-wrap gap-2">
+              <SaveButton className="btn-small" id={`${p.kind}:${p.id}`} name={p.name} href={p.kind === 'city' ? `/city/${p.id}` : p.kind === 'destination' ? `/destination/${p.id}` : `/explore/${p.id}`} />
+              {p.cityId && !p.wide && <Link className="btn btn-quiet btn-small" href={`/hotels?city=${p.cityId}`}>Hotels in {p.cityName}</Link>}
+              <a className="btn btn-quiet btn-small" target="_blank" rel="noreferrer" href={`https://earth.google.com/web/@${p.at.lat},${p.at.lng},0a,${Math.round(p.range)}d,35y,20h,60t,0r`}>Open in Google Earth</a>
+            </div>
+            {(p.what || p.view) && <p className="text-sm text-mist">{p.what && <>{p.what}. <span className="num">{p.at.lat.toFixed(4)}, {p.at.lng.toFixed(4)}</span>. </>}{p.view && `The view opens over ${p.view}.`}</p>}
+            {p.kind !== 'landmark' ? <Guide type={p.kind} id={p.id} compact /> : mark && <button className="link" onClick={() => open('place')}>Read about {p.name}</button>}
+            {!!towns.data?.stops.length && <section><h3>Towns to stay in</h3><div className="mt-3 flex flex-wrap gap-2">{towns.data.stops.map((s) => <Link key={s.cityId} className="choice inline-flex items-center" href={`/city/${s.cityId}`}>{s.name}</Link>)}</div></section>}
+            <section><h3 className="mb-3">Weather</h3><Weather lat={p.at.lat} lng={p.at.lng} place={p.view ?? p.name} /></section>
+            {!p.photoreal && <p className="border-t border-line pt-5 text-sm text-mist">Terrain, imagery and building heights are real map data, at true scale. {aerial ? `Close up, the ground is ${p.country.name}'s own aerial photography, with ${aerial.detail} detail.` : 'Satellite detail is about 10 metres here, because no free aerial survey covers this country.'} {aerial && !aerial.solid ? 'Buildings are see-through shapes at their mapped heights.' : 'Buildings are plain shapes at their mapped heights.'} For photographed buildings, open the same view in Google Earth.</p>}
+          </div>}
+
+          {(tab === 'activities' || tab === 'stays') && <>
+            {tab === 'activities' && <div className="mb-4 flex flex-wrap gap-2">{kinds.map(([k, l]) => <button key={k} className="choice" aria-pressed={doing === k} onClick={() => setDoing(k)}>{l}</button>)}</div>}
+            {tab === 'stays' && <p className="mb-3 text-sm text-mist">Real places from the map, without prices. {p.cityId && !p.wide && <><Link className="link" href={`/hotels?city=${p.cityId}`}>Look up live prices for your dates</Link>.</>}</p>}
+            {kind === 'sight' && p.landmarks.filter((l) => l.slug !== p.id).map((l) => <button key={l.id} className={row} onClick={() => pick(l)}><span className="font-semibold">{l.name}</span><span className="text-sm text-mist">landmark</span></button>)}
+            {near.loading ? <div className="py-3"><Loading>Looking around</Loading></div> : near.error ? <div className="py-3"><Notice error={near.error} retry={near.reload} /></div>
+              : around.length ? around.slice(0, 20).map((x) => <button key={x.id} className={row} onClick={() => pick(x)}><span>{x.name}</span><span className="num shrink-0 text-sm text-mist">{x.elevation ? `${x.elevation.toLocaleString('en')} m` : (x.cuisine ?? (kind === 'sight' ? x.category : undefined) ?? far(km(area.at, x))).split(',')[0]}</span></button>) : (kind !== 'sight' || !p.landmarks.length) && <p className="py-3 text-mist">Nothing is mapped within {Math.round(radius / 1000)} km. Move the map and choose Find places in this area.</p>}
+          </>}
+
+          {tab === 'itinerary' && <div className="space-y-8">
+            {tour.length ? <section>
+              <ol className="space-y-1">{tour.map((id, i) => <li key={id} className="flex items-baseline gap-3 py-1"><b className="num text-sea">{i + 1}</b><span className="flex-1">{get(id)?.name}{route.data?.legs[i - 1] && <span className="block text-sm text-mist">{route.data.legs[i - 1].km.toFixed(1)} km, {duration(route.data.legs[i - 1].minutes)} from the previous stop</span>}</span><button className="link text-sm" aria-label={`Remove ${get(id)?.name}`} onClick={() => setTour(tour.filter((x) => x !== id))}>Remove</button></li>)}</ol>
+              <div className="mt-4 flex gap-2">{MODES.map(([m, l]) => <button key={m} className="choice" aria-pressed={mode === m} onClick={() => setMode(m)}>{l}</button>)}</div>
+              <div className="mt-3">{tour.length < 2 ? <p className="text-sm text-mist">Add a second place to draw the route.</p> : route.loading ? <Loading>Finding the way</Loading> : route.error?.code === 'no_timetables' ? <div><p>Timetables are not available inside Voyara. Open each leg in Google Maps:</p><ul className="mt-2">{tour.slice(1).map((id, i) => <li key={id}><a className="link inline-block py-1" target="_blank" rel="noreferrer" href={mapsLink([kept.get(tour[i])!, kept.get(id)!], 'transit')}>{get(tour[i])?.name} to {get(id)?.name}</a></li>)}</ul></div> : route.error ? <Notice error={route.error} /> : route.data && <p><b className="num">{route.data.km.toFixed(1)} km, {duration(route.data.minutes)}</b><span className="block text-sm text-mist">{route.data.source}</span></p>}</div>
+            </section> : <p className="text-mist">Choose places on the map and add them to a route here. Voyara draws the way between them and adds up the distance.</p>}
+            <section className="border-t border-line pt-6"><h3>Your trips</h3>
+              {trips.loading ? <Loading /> : trips.error ? <Notice error={trips.error} retry={trips.reload} /> : trips.data?.trips.length ? <ul>{trips.data.trips.slice(0, 4).map((t) => <li key={t.id}><Link className={row} href={`/trips/${t.id}`}><span>{t.title}<span className="block text-sm text-mist">{day(t.startDate, { day: 'numeric', month: 'short', year: 'numeric' })}, {t.days} days</span></span>{t.total && <span className="num text-sm">{money(+t.total, t.currency)}</span>}</Link></li>)}</ul> : <p className="mt-1 text-mist">None yet.</p>}
+              {p.cityId && <Link className="btn btn-quiet mt-5" href={plan}>Plan a trip here</Link>}</section>
+          </div>}
+
+          {tab === 'companion' && (trips.data ? <>{trips.data.trips[0] && <p className="border-b border-line pb-3 text-sm text-mist">Changing <Link className="link" href={`/trips/${trips.data.trips[0].id}`}>{trips.data.trips[0].title}</Link></p>}<div className="min-h-0 flex-1"><Chat tripId={trips.data.trips[0]?.id} onChange={trips.reload} /></div></> : trips.error ? <Notice error={trips.error} retry={trips.reload} /> : <Loading />)}
+
+          {tab === 'place' && (sel ? <div className="space-y-5">
             {sel.viewOnly ? <p className="text-sm text-mist">{mark ? 'Reached by a trek of several days, so it cannot be added as a day visit.' : 'Shown to help you find your way. It is not a visit the itinerary can schedule.'}</p> : <AddToTrip key={`add:${sel.id}`} place={sel} cityId={p.cityId} />}
-            <div className="flex gap-2"><button className="btn btn-quiet flex-1" onClick={() => toggle(sel)}>{tour.includes(sel.id) ? 'Remove from route' : 'Add to route'}</button><a className="btn btn-quiet flex-1" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${sel.lat},${sel.lng}`}>Directions</a></div>
+            <div className="flex gap-2"><button className="btn btn-quiet btn-small flex-1" onClick={() => toggle(sel)}><Icon name="route" className="size-4" />{tour.includes(sel.id) ? 'Remove from route' : 'Add to route'}</button><a className="btn btn-quiet btn-small flex-1" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/dir/?api=1&destination=${sel.lat},${sel.lng}`}><Icon name="pin" className="size-4" />Directions</a></div>
             {mark ? <LandmarkInfo key={`info:${mark.id}`} l={mark} /> : (
               <dl className="grid grid-cols-[7rem_1fr] gap-y-2">
                 <dt className="text-mist">Location</dt><dd className="num">{sel.lat.toFixed(4)}, {sel.lng.toFixed(4)}</dd>
@@ -210,33 +271,9 @@ export default function Explorer(p: ExplorerProps) {
               </dl>
             )}
             {sel.kind === 'sight' && <div key={`near:${sel.id}`} className="space-y-6 border-t border-line pt-5"><NearbyList at={sel} kind="sight" title="Nearby attractions" skip={sel.name} onPick={pick} /><NearbyList at={sel} kind="hotel" title="Nearby hotels" skip={sel.name} onPick={pick} /></div>}
-          </section>
-        )}
-
-        {tour.length > 0 && (
-          <section className="mt-8 border-t border-line pt-6">
-            <h3>Your route</h3>
-            <ol className="mt-3 space-y-1">{tour.map((id, i) => <li key={id} className="flex items-baseline gap-3"><b className="num text-sea">{i + 1}</b><span className="flex-1">{get(id)?.name}{route.data?.legs[i - 1] && <span className="block text-sm text-mist">{route.data.legs[i - 1].km.toFixed(1)} km, {duration(route.data.legs[i - 1].minutes)} from the previous stop</span>}</span><button className="link text-sm" aria-label={`Remove ${get(id)?.name}`} onClick={() => setTour(tour.filter((x) => x !== id))}>Remove</button></li>)}</ol>
-            <div className="mt-4 flex gap-2">{MODES.map(([m, l]) => <button key={m} className="choice" aria-pressed={mode === m} onClick={() => setMode(m)}>{l}</button>)}</div>
-            <div className="mt-3">{tour.length < 2 ? <p className="text-sm text-mist">Add a second place to draw the route.</p> : route.loading ? <Loading>Finding the way</Loading> : route.error?.code === 'no_timetables' ? <div><p>Timetables are not available inside Voyara. Open each leg in Google Maps:</p><ul className="mt-2">{tour.slice(1).map((id, i) => <li key={id}><a className="link inline-block py-1" target="_blank" rel="noreferrer" href={mapsLink([kept.get(tour[i])!, kept.get(id)!], 'transit')}>{get(tour[i])?.name} to {get(id)?.name}</a></li>)}</ul></div> : route.error ? <Notice error={route.error} /> : route.data && <p><b className="num">{route.data.km.toFixed(1)} km, {duration(route.data.minutes)}</b><span className="block text-sm text-mist">{route.data.source}</span></p>}</div>
-          </section>
-        )}
-
-        <section className="mt-8 border-t border-line pt-6">
-          <h3>Around here</h3>
-          <div className="mt-3 flex flex-wrap gap-2">{kinds.map(([k, l]) => <button key={k} className="choice" aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>)}</div>
-          <div className="mt-4">
-            {kind === 'sight' && p.landmarks.filter((l) => l.slug !== p.id).map((l) => <button key={l.id} className="flex w-full justify-between border-b border-line py-2.5 text-left hover:text-sea" onClick={() => pick(l)}>{l.name}<span className="text-sm text-mist">landmark</span></button>)}
-            {near.loading ? <div className="py-3"><Loading>Looking around</Loading></div> : near.error ? <div className="py-3"><Notice error={near.error} retry={near.reload} /></div>
-              : around.length ? around.slice(0, 14).map((x) => <button key={x.id} className="flex w-full justify-between gap-4 border-b border-line py-2.5 text-left hover:text-sea" onClick={() => pick(x)}><span>{x.name}</span><span className="num shrink-0 text-sm text-mist">{x.elevation ? `${x.elevation.toLocaleString('en')} m` : (x.cuisine ?? (kind === 'sight' ? x.category : undefined) ?? far(km(area.at, x))).split(',')[0]}</span></button>) : (kind !== 'sight' || !p.landmarks.length) && <p className="py-3 text-mist">Nothing is mapped within {Math.round(radius / 1000)} km. Move the map and choose Find places in this area.</p>}
-          </div>
-          {kind === 'hotel' && <p className="mt-3 text-sm text-mist">Locations only. The Hotels page links to live prices for your dates.</p>}
-        </section>
-
-        {p.kind !== 'landmark' && <section className="mt-10 space-y-8 border-t border-line pt-6"><Guide type={p.kind} id={p.id} compact /><div><h3 className="mb-3">Weather</h3><Weather lat={p.at.lat} lng={p.at.lng} place={p.view ?? p.name} /></div></section>}
-        {!p.photoreal && <p className="mt-10 text-sm text-mist">Terrain, imagery and building heights are real map data, at true scale. {aerial ? `Close up, the ground is ${p.country.name}'s own aerial photography, with ${aerial.detail} detail.` : 'Satellite detail is about 10 metres here, because no free aerial survey covers this country.'} {aerial && !aerial.solid ? 'Buildings are see-through shapes at their mapped heights.' : 'Buildings are plain shapes at their mapped heights.'} For photographed buildings, open the same view in Google Earth.</p>}
-      </aside>
-      {chat && <aside aria-label="Companion" className="fixed inset-x-3 bottom-3 z-30 flex h-[min(34rem,72dvh)] flex-col rounded-lg border border-line bg-paper p-5 shadow-lg sm:left-auto sm:w-[25rem]"><button className="link mb-2 self-end text-sm" onClick={() => setChat(false)}>Close companion</button>{trips.data ? <>{trips.data.trips[0] && <p className="border-b border-line pb-2 text-sm text-mist">Changing <Link className="link" href={`/trips/${trips.data.trips[0].id}`}>{trips.data.trips[0].title}</Link></p>}<Chat tripId={trips.data.trips[0]?.id} onChange={trips.reload} /></> : trips.error ? <Notice error={trips.error} retry={trips.reload} /> : <Loading />}</aside>}
+          </div> : <p className="text-mist">Choose a place on the map to read about it.</p>)}
+        </div>
+      </aside>}
     </div>
   )
 }

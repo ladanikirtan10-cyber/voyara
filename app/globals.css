@@ -1,59 +1,101 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/ysabeau';
-@import '@fontsource-variable/hanken-grotesk';
+@import '@fontsource/instrument-serif/400.css';
+@import '@fontsource/instrument-serif/400-italic.css';
+@import '@fontsource-variable/manrope';
 @import 'maplibre-gl/dist/maplibre-gl.css';
 
+/* The palette of the VOYARA reference board. `sea` is its deep blue, used for text and links because it reads on every
+   surface; `ocean` is its primary blue, used for fills. `mist` is a shade under the board's grey so small text passes AA on ivory. */
 @theme {
   --color-paper: #ffffff;
-  --color-panel: #f5f8fa;
-  --color-tint: #e8eff3;
-  --color-line: #d3dde4;
-  --color-ink: #12202f;
-  --color-mist: #54657a;
-  --color-sea: #0a7480;
-  --color-amber: #8a5600;
-  --color-coral: #b8371f;
-  --font-place: 'Ysabeau Variable', 'Gill Sans', sans-serif;
-  --font-sans: 'Hanken Grotesk Variable', system-ui, sans-serif;
+  --color-panel: #f8fafc;
+  --color-ivory: #f7f5ef;
+  --color-tint: #eaf2fb;
+  --color-line: #e2e8ee;
+  --color-ink: #20252b;
+  --color-mist: #5c6778;
+  --color-sea: #185a91;
+  --color-ocean: #2878c8;
+  --color-sage: #789681;
+  --color-moss: #47644f;
+  --color-amber: #875100;
+  --color-coral: #b3361f;
+  --font-place: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+  --font-sans: 'Manrope Variable', system-ui, sans-serif;
+  --shadow-lift: 0 1px 2px rgb(32 60 92 / 0.06), 0 10px 30px -8px rgb(32 60 92 / 0.18);
 }
 
 @layer base {
   html { background: var(--color-paper); color: var(--color-ink); color-scheme: light; }
-  body { font-family: var(--font-sans); line-height: 1.55; min-height: 100dvh; }
-  h1, h2, h3 { font-family: var(--font-place); line-height: 1.08; text-wrap: balance; }
-  h1 { font-weight: 300; font-size: clamp(2.6rem, 6vw, 5rem); letter-spacing: -0.02em; }
-  h2 { font-weight: 400; font-size: clamp(1.6rem, 2.6vw, 2.2rem); }
-  h3 { font-weight: 500; font-size: 1.3rem; }
+  body { font-family: var(--font-sans); font-size: 0.97rem; line-height: 1.6; min-height: 100dvh; }
+  h1, h2, h3 { font-family: var(--font-place); font-weight: 400; line-height: 1.06; text-wrap: balance; }
+  h1 { font-size: clamp(3rem, 6.4vw, 5.6rem); letter-spacing: -0.022em; line-height: 0.98; }
+  h2 { font-size: clamp(1.9rem, 3vw, 2.7rem); letter-spacing: -0.012em; }
+  h3 { font-size: 1.55rem; letter-spacing: -0.005em; }
   p { text-wrap: pretty; }
   button, select, summary, [role='button'] { cursor: pointer; }
-  button:disabled { cursor: not-allowed; opacity: 0.5; }
-  :focus-visible { outline: 2px solid var(--color-sea); outline-offset: 2px; }
+  button:disabled { cursor: not-allowed; opacity: 0.45; }
+  :focus-visible { outline: 2px solid var(--color-ocean); outline-offset: 2px; }
   .num { font-variant-numeric: lining-nums tabular-nums; }
 }
 
 @layer components {
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.75rem; padding: 0 1.15rem; border-radius: 6px; font-weight: 600; background: var(--color-sea); color: #fff; transition: background 0.15s; white-space: nowrap; }
-  .btn:hover:not(:disabled) { background: #075c66; }
-  .btn-quiet { background: transparent; color: var(--color-ink); border: 1px solid var(--color-line); }
-  .btn-quiet:hover:not(:disabled) { background: var(--color-tint); }
-  .btn-small { min-height: 2.25rem; padding: 0 0.8rem; font-size: 0.9rem; }
-  .link { color: var(--color-sea); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-  .field { display: grid; gap: 0.35rem; font-size: 0.9rem; color: var(--color-mist); align-content: start; }
-  .input { width: 100%; min-height: 2.75rem; padding: 0 0.8rem; border-radius: 6px; background: #fff; border: 1px solid var(--color-line); color: var(--color-ink); font-size: 1rem; }
-  textarea.input { padding: 0.75rem 0.8rem; }
-  .input::placeholder { color: #6b7a8d; }
-  .page { max-width: 76rem; margin-inline: auto; padding: 7rem clamp(1.1rem, 4vw, 2.5rem) 5rem; }
-  .prose-text { max-width: 68ch; color: #2a3a4b; white-space: pre-line; }
-  .choice { min-height: 2.5rem; padding: 0 0.9rem; border-radius: 6px; border: 1px solid var(--color-line); color: var(--color-mist); }
-  .choice[aria-pressed='true'] { border-color: var(--color-sea); color: var(--color-ink); background: #e2f2f3; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.875rem; padding: 0 1.35rem; border-radius: 999px; font-weight: 650; font-size: 0.93rem; background: var(--color-ocean); color: #fff; transition: background 0.18s, border-color 0.18s; white-space: nowrap; }
+  .btn:hover:not(:disabled) { background: var(--color-sea); }
+  .btn-quiet { background: #fff; color: var(--color-ink); border: 1px solid #cfd9e3; }
+  .btn-quiet:hover:not(:disabled) { background: var(--color-tint); border-color: var(--color-ocean); }
+  .btn-small { min-height: 2.375rem; padding: 0 1rem; font-size: 0.86rem; }
+  .round { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 999px; background: #fff; color: var(--color-ink); box-shadow: var(--shadow-lift); transition: color 0.18s, background 0.18s; }
+  .round:hover:not(:disabled) { color: var(--color-ocean); }
+  .round[aria-pressed='true'], .round[aria-expanded='true'], .round[aria-pressed='true']:hover, .round[aria-expanded='true']:hover:not(:disabled), .round[aria-pressed='true']:hover:not(:disabled) { background: var(--color-ocean); color: #fff; }
+  .link { color: var(--color-sea); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; text-decoration-color: rgb(24 90 145 / 0.4); }
+  .link:hover { text-decoration-color: currentColor; }
+  .field { display: grid; gap: 0.4rem; font-size: 0.86rem; color: var(--color-mist); align-content: start; }
+  .input { width: 100%; min-height: 2.875rem; padding: 0 0.95rem; border-radius: 12px; background: #fff; border: 1px solid #cfd9e3; color: var(--color-ink); font-size: 1rem; }
+  .input:hover { border-color: #a9bccd; }
+  textarea.input { padding: 0.85rem 0.95rem; }
+  .input::placeholder { color: #667284; }
+  .page { max-width: 80rem; margin-inline: auto; padding: 8.5rem clamp(1.25rem, 4vw, 3rem) 6rem; }
+  .prose-text { max-width: 66ch; color: #343c46; white-space: pre-line; }
+  .choice { min-height: 2.5rem; padding: 0 1rem; border-radius: 999px; border: 1px solid #cfd9e3; background: #fff; color: var(--color-mist); font-size: 0.9rem; transition: border-color 0.18s, background 0.18s; }
+  .choice:hover { border-color: var(--color-ocean); }
+  .choice[aria-pressed='true'] { border-color: var(--color-ocean); color: var(--color-sea); background: var(--color-tint); font-weight: 650; }
+  .card { background: #fff; border: 1px solid var(--color-line); border-radius: 20px; }
+  .float { background: #fff; border-radius: 20px; box-shadow: var(--shadow-lift); }
+  .credit { font-size: 0.72rem; line-height: 1.3; color: var(--color-mist); }
 }
 
-.maplibregl-ctrl-group { background: #fff !important; border: 1px solid var(--color-line); }
-.maplibregl-ctrl-group button + button { border-color: var(--color-line) !important; }
-.maplibregl-ctrl-attrib { background: rgb(255 255 255 / 0.85) !important; }
-.maplibregl-ctrl-attrib, .maplibregl-ctrl-attrib-inner { color: var(--color-mist) !important; }
+/* A photograph lifts off the globe from the point it was taken at. */
+@keyframes rise { from { opacity: 0; transform: translate(-50%, 10px) scale(0.86); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+.rise { transform: translateX(-50%); transform-origin: 50% 100%; animation: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+/* Daylight behind the Earth: white at the page edge, clear sky where the globe sits. */
+.sky { background: radial-gradient(75vmax 75vmax at 72% 52%, #cfe4f8 0%, #e3effb 38%, #f6fafe 68%, #fff 100%); }
+/* The descent passes through this: cloud, never a black cut. */
+.cloud { background: radial-gradient(60vmax 45vmax at 30% 35%, #fff 0 40%, transparent 75%), radial-gradient(70vmax 50vmax at 75% 65%, #fff 0 45%, transparent 80%), #eef5fc; }
+@keyframes lift { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(1.35); } }
+.lifting { animation: lift 1.8s cubic-bezier(0.4, 0, 0.2, 1) 0.15s both; }
+
+.maplibregl-ctrl-attrib { background: rgb(255 255 255 / 0.88) !important; border-radius: 999px !important; }
+.maplibregl-ctrl-attrib, .maplibregl-ctrl-attrib-inner { color: var(--color-mist) !important; font-family: var(--font-sans); }
 .maplibregl-ctrl-attrib a { color: var(--color-ink) !important; }
+/* Map credits stay readable whatever panel is open. */
+.maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom: var(--floor, 0px) !important; }
+@media (min-width: 768px) { .maplibregl-ctrl-bottom-right { right: var(--cover, 0px) !important; } }
+.maplibregl-ctrl-scale { background: rgb(255 255 255 / 0.75) !important; border-color: var(--color-ink) !important; font-family: var(--font-sans); }
+
+/* Map markers: a dot, or a named white pill for the places worth reading at a glance. */
+.pin { display: flex; align-items: center; gap: 0.4rem; color: var(--color-ink); font: 650 0.8rem/1 var(--font-sans); white-space: nowrap; }
+.pin i { display: grid; place-items: center; width: 1.65rem; height: 1.65rem; border-radius: 999px; background: var(--pin); color: #fff; border: 2px solid #fff; box-shadow: 0 2px 8px rgb(20 40 70 / 0.35); font-style: normal; font-size: 0.78rem; }
+.pin svg { width: 0.9rem; height: 0.9rem; }
+.pin.named { background: #fff; padding: 0.22rem 0.8rem 0.22rem 0.22rem; border-radius: 999px; box-shadow: 0 3px 14px rgb(20 40 70 / 0.28); }
+/* A label that lost its place keeps its dot. */
+.pin:not(.named) span { display: none; }
+.pin.named i { border: 0; box-shadow: none; }
+.pin.on i { background: var(--color-sea); outline: 4px solid rgb(255 255 255 / 0.75); }
+.pin.named.on { outline: 2px solid var(--color-ocean); } .pin.named.on i { outline: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .lifting { display: none; }
 }

@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, CURRENCIES, day, inDays, money, useApi } from '@/lib/client'
 import type { Trip } from '@/lib/trips'
 import type { HotelOffer } from '@/lib/types'
+import PageHead from './PageHead'
+import { shot } from '@/lib/photos'
 import Stays, { type Bookable } from './Stays'
 import { CitySearch, type Hit, Loading, Notice, Num, TripPicker, type TripRow } from './ui'
 const MapView = dynamic(() => import('./MapView'), { ssr: false })
@@ -63,17 +65,16 @@ export default function Hotels({ initialCity }: { initialCity?: { id: number; na
   const rows: [string, (o: HotelOffer) => React.ReactNode][] = [['Total', (o) => money(o.total, o.currency)], ['Per night', (o) => money(o.perNight, o.currency)], ['Pay at hotel', (o) => (o.taxesExcluded ? money(o.taxesExcluded, o.currency) : 'None listed')], ['Guest rating', (o) => (o.rating ? `${o.rating} (${o.reviewCount ?? 0} reviews)` : 'None')], ['Room', (o) => o.room], ['Meals', (o) => o.board ?? 'Not stated'], ['Cancellation', (o) => (o.refundable ? 'Refundable' : o.refundable === false ? 'Non-refundable' : 'Not stated')]]
   return (
     <div className="page">
-      <h1>Hotels</h1>
-      <form onSubmit={search} className="mt-8 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <PageHead title="Somewhere good to sleep" photo={shot('santorini')}>Real hotels, guesthouses, apartments and huts, anywhere on Earth. A price only appears with its source and the time it was fetched; where there is none, you get a link to the live one for your dates.</PageHead>
+      <form onSubmit={search} className="card mt-10 grid p-5 shadow-(--shadow-lift) md:p-7 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {!!trips.data?.trips.length && <TripPicker trips={trips.data.trips} value={tripId} onChange={(id) => { setTripId(id); setStop(0) }} />}
         {trip.data && tripId ? <label className="field">Stop<select className="input" value={stop} onChange={(e) => setStop(+e.target.value)}>{trip.data.stops.map((s, i) => <option key={i} value={i}>{s.name}, {day(s.checkin)}</option>)}</select></label> : <div className="field"><span>Destination</span><CitySearch value={f.cityName} onPick={choosePlace} /></div>}
         <label className="field">Check in<input type="date" className="input" required min={inDays(0)} disabled={!!tripId} value={f.checkin} onChange={(e) => up({ checkin: e.target.value })} /></label>
         <label className="field">Check out<input type="date" className="input" required min={f.checkin} disabled={!!tripId} value={f.checkout} onChange={(e) => up({ checkout: e.target.value })} /></label>
         {!tripId && <><Num label="Adults" value={f.adults} min={1} max={9} onChange={(adults) => up({ adults, rooms: Math.min(f.rooms, adults) })} /><Num label="Rooms" value={f.rooms} min={1} max={Math.min(5, f.adults)} onChange={(rooms) => up({ rooms })} /><label className="field">Currency<select className="input" value={f.currency} onChange={(e) => up({ currency: e.target.value })}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label></>}
-        <button className="btn" disabled={res.loading}>{res.offers ? 'Refresh prices' : 'Search hotels'}</button>
+        <button className="btn" disabled={res.loading}>{res.offers ? 'Refresh prices' : 'Find a place'}</button>
       </form>
       <div className="mt-8 space-y-3">{res.loading && <Loading>Looking for hotels</Loading>}{res.error && <Notice error={res.error} retry={() => search()} />}{added.error && <Notice error={added.error} />}{added.msg && <p role="status">{added.msg} <Link className="link" href={`/trips/${tripId}`}>Open itinerary</Link></p>}</div>
-      {!res.offers && !res.places && !res.loading && !res.error && <p className="max-w-[60ch] text-mist">Any price shown here comes from a named source with the time it was fetched. Where there is no price, you get a link to the live one for your dates.</p>}
       {res.places && <Stays key={f.cityId} places={res.places} mapDown={res.mapDown} note={res.note} km={res.km} links={res.links ?? []} nearTown={res.nearTown} onNear={(t) => up({ cityId: t.id, cityName: t.name })} cityUrl={res.cityUrl!} city={f.cityName} currency={f.currency} nights={Math.round((Date.parse(f.checkout) - Date.parse(f.checkin)) / 864e5)} onUse={tripId ? useStay : undefined} />}
       {res.offers && (res.offers.length === 0 ? <p>No rooms are available for these dates. Try other dates or fewer rooms.</p> : <>
         {res.offers[0].status === 'test_quote' && <Notice><p>This server uses a sandbox key. These results are test data and cannot be booked.</p></Notice>}
@@ -81,19 +82,19 @@ export default function Hotels({ initialCity }: { initialCity?: { id: number; na
           <div className="flex gap-2">{[['all', 'All'], ['budget', 'Budget'], ['premium', 'Premium'], ['luxury', 'Luxury']].map(([v, l]) => <button key={v} className="choice" aria-pressed={filter.tier === v} onClick={() => setFilter({ ...filter, tier: v })}>{l}</button>)}</div>
           <label className="field w-36">Max per night<input className="input" type="number" min={0} value={filter.max} onChange={(e) => setFilter({ ...filter, max: e.target.value })} /></label>
           <label className="field w-36">Guest rating<select className="input" value={filter.rating} onChange={(e) => setFilter({ ...filter, rating: +e.target.value })}><option value={0}>Any</option><option value={7}>7 and up</option><option value={8}>8 and up</option><option value={9}>9 and up</option></select></label>
-          <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5 accent-sea" checked={filter.refundable} onChange={(e) => setFilter({ ...filter, refundable: e.target.checked })} />Refundable only</label>
+          <label className="flex min-h-11 items-center gap-2"><input type="checkbox" className="size-5 accent-ocean" checked={filter.refundable} onChange={(e) => setFilter({ ...filter, refundable: e.target.checked })} />Refundable only</label>
           <label className="field ml-auto w-44">Sort by<select className="input" value={sort} onChange={(e) => setSort(e.target.value)}><option value="recommended">Rating for the price</option><option value="price">Lowest price</option><option value="rating">Guest rating</option></select></label>
         </div>
         {compared.length > 1 && <div className="mt-6 overflow-x-auto"><table className="num w-full min-w-[36rem] text-left"><thead><tr><th className="p-2" /><>{compared.map((o) => <th key={o.offerId} className="p-2 font-place text-xl font-medium">{o.name}</th>)}</></tr></thead><tbody>{rows.map(([l, fn]) => <tr key={l} className="border-t border-line"><th className="p-2 font-normal text-mist">{l}</th>{compared.map((o) => <td key={o.offerId} className="p-2">{fn(o)}</td>)}</tr>)}</tbody></table></div>}
         <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <ul>{list.slice(0, 40).map((o) => (
             <li key={o.offerId} className={`grid gap-4 border-b border-line py-6 sm:grid-cols-[11rem_1fr] ${pick === o.providerHotelId ? 'bg-panel' : ''}`}>
-              {o.photo ? <img src={o.photo} alt={o.name} loading="lazy" className="h-32 w-full object-cover" /> : <div className="grid h-32 place-items-center bg-panel text-sm text-mist">No licensed photo</div>}
+              {o.photo ? <img src={o.photo} alt={o.name} loading="lazy" className="h-32 w-full rounded-[14px] object-cover" /> : <div className="grid h-32 place-items-center rounded-[14px] bg-panel text-sm text-mist">No licensed photo</div>}
               <div><div className="flex justify-between gap-4"><div><h3>{o.name}</h3><p className="text-sm text-mist">{o.address}{o.stars && `. ${o.stars} stars`}{o.rating && `. Rated ${o.rating} by ${o.reviewCount ?? 0} guests`}</p></div><p className="num shrink-0 text-right"><b className="text-xl">{money(o.perNight, o.currency)}</b><span className="block text-sm text-mist">a night, {money(o.total, o.currency)} total</span></p></div>
                 <p className="mt-2">{o.room}{o.board && `, ${o.board.toLowerCase()}`}. {o.refundable ? `Refundable${o.cancelBy ? ` until ${stamp(o.cancelBy.replace(' ', 'T'))}` : ''}` : o.refundable === false ? 'Non-refundable' : 'Cancellation terms not stated'}.</p>
                 <p className="text-sm text-mist">{o.taxesExcluded ? `${money(o.taxesExcluded, o.currency)} more in taxes and fees due at the hotel` : 'No extra taxes listed by the provider'}{o.amenities.length > 0 && `. ${o.amenities.slice(0, 5).join(', ')}`}</p>
                 <PriceTag o={o} />
-                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">{tripId && <button className="btn btn-small" onClick={() => choose(o)}>Use for this trip</button>}<a className="link" href={o.bookingUrl} target="_blank" rel="noreferrer">{o.bookingLinkKind === 'partner booking' ? 'Book with our partner' : 'Look it up on Booking.com'}</a><label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-sea" checked={cmp.includes(o.offerId)} disabled={!cmp.includes(o.offerId) && cmp.length > 2} onChange={() => setCmp(cmp.includes(o.offerId) ? cmp.filter((x) => x !== o.offerId) : [...cmp, o.offerId])} />Compare</label></div></div>
+                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">{tripId && <button className="btn btn-small" onClick={() => choose(o)}>Use for this trip</button>}<a className="link" href={o.bookingUrl} target="_blank" rel="noreferrer">{o.bookingLinkKind === 'partner booking' ? 'Book with our partner' : 'Look it up on Booking.com'}</a><label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-ocean" checked={cmp.includes(o.offerId)} disabled={!cmp.includes(o.offerId) && cmp.length > 2} onChange={() => setCmp(cmp.includes(o.offerId) ? cmp.filter((x) => x !== o.offerId) : [...cmp, o.offerId])} />Compare</label></div></div>
             </li>))}{!list.length && <li className="py-6 text-mist">No offers match these filters.</li>}</ul>
           {pins.length > 0 && <MapView className="h-96 lg:sticky lg:top-24 lg:h-[calc(100dvh-9rem)]" flat fit center={pins[0]} pins={pins} selected={pick} onSelect={setPick} />}
         </div></>)}

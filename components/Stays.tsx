@@ -2,6 +2,7 @@
 import dynamic from 'next/dynamic'
 import { useMemo, useState } from 'react'
 import type { Place, Stays as Kind } from '@/lib/types'
+import { Icon } from './Icon'
 const MapView = dynamic(() => import('./MapView'), { ssr: false })
 
 export type Bookable = Place & { bookingUrl: string; km?: number }
@@ -51,14 +52,13 @@ export default function Stays({ places, mapDown, note, km = 8, cityUrl, links, n
       </div>
       <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div><ul>{list.slice(0, n).map((p) => (
-          <li key={p.id} className={`border-b border-line py-5 ${pick === p.id ? 'bg-panel' : ''}`}>
-            <h3>{p.name}</h3>
+          <li key={p.id} className={`card mb-4 p-5 md:p-6 ${pick === p.id ? 'border-ocean!' : ''}`}>
+            <div className="flex items-start justify-between gap-4"><h3 className="text-[1.7rem]!">{p.name}</h3><button className="-mr-1 grid size-10 shrink-0 place-items-center rounded-full bg-tint text-sea transition-colors hover:bg-ocean hover:text-white" aria-label={`Show ${p.name} on the map`} title="Show on map" onClick={() => setPick(p.id)}><Icon name="pin" className="size-4.5" /></button></div>
             <p className="text-sm text-mist">{[KINDS[p.stay ?? 'hotel'][0], p.stars ? `${p.stars} ${p.stars === 1 ? 'star' : 'stars'}` : 'No star rating on the map', p.km != null && `${p.km < 1 ? `${Math.round(p.km * 1000)} m` : `${p.km.toFixed(1)} km`} from the centre`, p.address].filter(Boolean).join('. ')}</p>
             {!!p.amenities?.length && <p className="text-sm text-mist">{p.amenities.join(', ')}</p>}
             <div className="mt-3 flex flex-wrap items-end gap-x-5 gap-y-3">
-              <a className="link py-2" href={p.bookingUrl} target="_blank" rel="noreferrer">See live price</a>
+              <a className="btn btn-quiet btn-small" href={p.bookingUrl} target="_blank" rel="noreferrer">See live price<Icon name="arrow" className="size-4" /></a>
               {p.website && /^https?:/.test(p.website) && <a className="link py-2" href={p.website} target="_blank" rel="noreferrer">Own website</a>}
-              <button className="link py-2" onClick={() => setPick(p.id)}>Show on map</button>
               {onUse && <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); use(p) }}><label className="field w-44">Rate per night, all rooms ({currency})<input className="input num" type="number" min={1} step="any" placeholder="Optional" value={price[p.id] ?? ''} onChange={(e) => setPrice({ ...price, [p.id]: e.target.value })} /></label><button className="btn" disabled={busy}>Use for {nights} {nights === 1 ? 'night' : 'nights'}</button></form>}
             </div>
           </li>))}{!list.length && <li className="py-6 text-mist">Nothing matches these filters.</li>}</ul>
